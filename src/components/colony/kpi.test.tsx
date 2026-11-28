@@ -59,10 +59,10 @@ describe("KpiSection", () => {
     const used = await screen.findByRole("group", { name: "Tokens used" });
     expect(within(used).getByText("12.4k")).toBeTruthy();
     const perPoint = screen.getByRole("group", { name: "Tokens per point" });
-    expect(within(perPoint).getByText("2.0k")).toBeTruthy();
+    expect(within(perPoint).getByText("2k")).toBeTruthy();
     expect(
       within(perPoint).getByRole("img", {
-        name: "1.0k more than the 30 days before",
+        name: "1k more than the 30 days before",
       }),
     ).toBeTruthy();
   });

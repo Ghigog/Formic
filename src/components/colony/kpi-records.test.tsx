@@ -72,7 +72,7 @@ describe("KpiRecords", () => {
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: /Heaviest ticket/ }));
-    expect(screen.getByText("T-9 · 52.0k")).toBeTruthy();
+    expect(screen.getByText("T-9 · 52k")).toBeTruthy();
     expect(seen).toEqual(["h"]);
     window.removeEventListener(KPI_OPEN_TICKET_EVENT, on);
   });
