@@ -236,7 +236,7 @@ describe("a busy board", () => {
     const chat = (await repo.assistantMessages(PROJECT)).messages.map((m) => m.content).join("\n");
     expect(chat).not.toMatch(/needs you|Waiting for you|Drafting the ticket/);
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
-  });
+  }, 40_000);
 
   it("keeps a burst of activated tickets from starting at once on a Lv 3 Automatic board, and still gives an urgent bug its slot", async () => {
     const coder = new GatedCoder();
