@@ -29,8 +29,8 @@ describe("CardTokens", () => {
     render(<CardTokens cardId="t1" kind="ticket" />);
     await screen.findByText("Tokens");
     const rows = screen.getAllByRole("listitem").map((r) => r.textContent);
-    expect(rows).toEqual(["In Progress120.0k", "In Review5.0k", "In Progress30.0k", "In Review4.0k"]);
-    expect(screen.getByText("Total").parentElement?.textContent).toBe("Total159.0k");
+    expect(rows).toEqual(["In Progress120k", "In Review5k", "In Progress30k", "In Review4k"]);
+    expect(screen.getByText("Total").parentElement?.textContent).toBe("Total159k");
     expect(fetch).toHaveBeenCalledWith("/api/cards/t1/tokens?kind=ticket", { cache: "no-store" });
   });
 
@@ -38,9 +38,9 @@ describe("CardTokens", () => {
     respond({ stays: [stay("in_progress", 100_000, 20_000)], totalIn: 100_000, totalOut: 20_000, unreported: false });
     render(<CardTokens cardId="t1" kind="epic" />);
     const count = (await screen.findAllByRole("button"))[0]!;
-    expect(count.getAttribute("title")).toBe("100.0k in · 20.0k out");
+    expect(count.getAttribute("title")).toBe("100k in · 20k out");
     fireEvent.focus(count);
-    expect(screen.getByRole("tooltip").textContent).toBe("100.0k in · 20.0k out");
+    expect(screen.getByRole("tooltip").textContent).toBe("100k in · 20k out");
   });
 
   it("notes unreported work and shows – rather than 0 tokens", async () => {
