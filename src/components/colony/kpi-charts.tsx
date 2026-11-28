@@ -3,6 +3,7 @@
 import { useCallback, useContext } from "react";
 import { useColony } from "./colony";
 import { CHANGES_AFTER_SPEC_LABEL } from "@/lib/kpi/labels";
+import { compact } from "@/components/ui/compact-number";
 import { formatDuration } from "@/components/board/format-duration";
 import { COLUMNS, COLUMN_LABELS } from "@/lib/domain/status";
 import type { ProjectKpis, TicketRef } from "@/lib/kpi/compute";
@@ -44,12 +45,49 @@ export function TimeInColumn({ data }: { data: ProjectKpis["timeInColumn"] }) {
   return (
     <Chart title="Average time in column" onOpenTicket={useOpenTicket()} empty={SHOWN_COLUMNS.every((c) => !data[c])} padB={TWO_LINE_PAD}>
       <Axes max={max} fmt={(v) => days(v)} />
-      <ColumnBars vals={vals} max={max} data={data} />
+      <ColumnBars
+        vals={vals}
+        max={max}
+        data={data}
+        describe={(t) => [`avg ${formatDuration(t.avgMs)} · total ${formatDuration(t.totalMs)}`, plural(t.tickets)]}
+        none={(c) => `No ticket has left ${COLUMN_LABELS[c]} in this window`}
+      />
     </Chart>
   );
 }
 
-function ColumnBars({ vals, max, data }: { vals: number[]; max: number; data: ProjectKpis["timeInColumn"] }) {
+export function TokensInColumn({ data }: { data: ProjectKpis["tokensInColumn"] }) {
+  const vals = SHOWN_COLUMNS.map((c) => data[c]?.avgTokens ?? 0);
+  const max = Math.max(...vals) || 1;
+  return (
+    <Chart title="Average tokens per column" onOpenTicket={useOpenTicket()} empty={SHOWN_COLUMNS.every((c) => !data[c])} padB={TWO_LINE_PAD}>
+      <Axes max={max} fmt={(v) => compact(Math.round(v))} />
+      <ColumnBars
+        vals={vals}
+        max={max}
+        data={data}
+        describe={(t) => [`avg ${compact(Math.round(t.avgTokens))} · total ${compact(Math.round(t.totalTokens))}`, plural(t.tickets)]}
+        none={(c) => `No ticket has left ${COLUMN_LABELS[c]} in this window`}
+      />
+    </Chart>
+  );
+}
+
+type ColumnStat = { tickets: number };
+
+function ColumnBars<T extends ColumnStat>({
+  vals,
+  max,
+  data,
+  describe,
+  none,
+}: {
+  vals: number[];
+  max: number;
+  data: Record<string, T | null>;
+  describe: (t: T) => string[];
+  none: (c: (typeof SHOWN_COLUMNS)[number]) => string;
+}) {
   const { plotW, plotH, base } = useContext(Geometry);
   const slot = plotW / SHOWN_COLUMNS.length;
   return (
@@ -64,9 +102,7 @@ function ColumnBars({ vals, max, data }: { vals: number[]; max: number; data: Pr
           r: slot * 0.3,
           y: base - h,
           heading: COLUMN_LABELS[c],
-          lines: t
-            ? [`avg ${formatDuration(t.avgMs)} · total ${formatDuration(t.totalMs)}`, `${t.tickets} ${t.tickets === 1 ? "ticket" : "tickets"}`]
-            : [`No ticket has left ${COLUMN_LABELS[c]} in this window`],
+          lines: t ? describe(t) : [none(c)],
         };
         return (
           <Mark key={c} tip={tip}>
@@ -281,6 +317,51 @@ function CycleBars({ data }: { data: ProjectKpis["cycleTime"] }) {
             <text x={PAD.l + i * slot + slot / 2} y={H - 8} textAnchor="middle" fontSize={TEXT} className="fill-muted">
               {days(i * size)}
             </text>
+          </Mark>
+        );
+      })}
+    </>
+  );
+}
+
+export function TokensPerDone({ data }: { data: ProjectKpis["tokensPerDone"] }) {
+  return (
+    <Chart title="Tokens per done ticket" onOpenTicket={useOpenTicket()} empty={!data.length}>
+      <TokensPerDoneBars data={data} />
+    </Chart>
+  );
+}
+
+function TokensPerDoneBars({ data }: { data: ProjectKpis["tokensPerDone"] }) {
+  const { plotW, plotH, base } = useContext(Geometry);
+  const max = Math.max(1, ...data.map((d) => d.tokens));
+  const slot = plotW / Math.max(data.length, 1);
+  return (
+    <>
+      <Axes max={max} fmt={(v) => compact(Math.round(v))} />
+      {data.map((d, i) => {
+        const h = d.tokens ? (d.tokens / max) * plotH : 3;
+        const tip: Tip = {
+          id: d.date,
+          x: PAD.l + i * slot + slot / 2,
+          r: slot * 0.35,
+          y: base - h,
+          heading: dateLabel(d.date),
+          lines: [`avg ${compact(Math.round(d.tokens))} tokens`, `${plural(d.done)} done`],
+          tickets: d.tickets,
+          label: `${dateLabel(d.date)}, ${compact(Math.round(d.tokens))} tokens per ticket, ${plural(d.done)} done`,
+        };
+        return (
+          <Mark key={d.date} tip={tip}>
+            <Mound
+              x={PAD.l + i * slot + slot * 0.15}
+              w={slot * 0.7}
+              h={h}
+              index={i}
+              count={data.length}
+              className={d.tokens ? "fill-clay" : undefined}
+              style={d.tokens ? undefined : { fill: "var(--border)" }}
+            />
           </Mark>
         );
       })}

@@ -37,9 +37,34 @@ describe("KpiSection", () => {
       "Pass rate and precision over time",
       "Throughput (done per day)",
       "Cycle time distribution",
+      "Average tokens per column",
+      "Tokens per done ticket",
     ])
       expect(screen.getByRole("img", { name })).toBeTruthy();
     expect(fetchMock.mock.calls[0]![0]).toContain("window=30d");
+  });
+
+  it("shows the token tiles in compact form, worse when tokens per point rise", async () => {
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        ...kpis("30d", 3),
+        previous: {
+          ...kpis("30d", 3).tiles,
+          tokensUsed: 12_400,
+          tokensPerPoint: 1_000,
+        },
+      }),
+    );
+    render(<KpiSection unlocked />);
+    const used = await screen.findByRole("group", { name: "Tokens used" });
+    expect(within(used).getByText("12.4k")).toBeTruthy();
+    const perPoint = screen.getByRole("group", { name: "Tokens per point" });
+    expect(within(perPoint).getByText("2.0k")).toBeTruthy();
+    expect(
+      within(perPoint).getByRole("img", {
+        name: "1.0k more than the 30 days before",
+      }),
+    ).toBeTruthy();
   });
 
   it("refetches and redraws for all time", async () => {
