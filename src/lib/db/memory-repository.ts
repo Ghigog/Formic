@@ -1143,6 +1143,12 @@ export class MemoryRepository implements Repository {
     return store().queensSpent.get(projectId) ?? 0;
   }
 
+  async epicColumnEntries(epicId: string): Promise<TicketColumnEntry[]> {
+    const s = store();
+    const card = s.cards.get(epicId);
+    return card && card.kind === "epic" ? historyOf(s, card).map((e) => ({ ...e })) : [];
+  }
+
   async cardTokenWork(cards: { kind: "epic" | "ticket"; id: string }[]): Promise<Map<string, TokenWork[]>> {
     const s = store();
     const wanted = new Set(cards.map((c) => c.id));
@@ -1169,12 +1175,6 @@ export class MemoryRepository implements Repository {
       });
     }
     return work;
-  }
-
-  async epicColumnEntries(epicId: string): Promise<TicketColumnEntry[]> {
-    const s = store();
-    const card = s.cards.get(epicId);
-    return card && card.kind === "epic" ? historyOf(s, card).map((e) => ({ ...e })) : [];
   }
 
   async ticketColumnEntries(ticketId: string): Promise<TicketColumnEntry[]> {
