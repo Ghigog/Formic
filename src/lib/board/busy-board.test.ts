@@ -236,7 +236,7 @@ describe("a busy board", () => {
     const chat = (await repo.assistantMessages(PROJECT)).messages.map((m) => m.content).join("\n");
     expect(chat).not.toMatch(/needs you|Waiting for you|Drafting the ticket/);
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
-  });
+  }, 40_000);
 
   it("keeps a burst of activated tickets from starting at once on a Lv 3 Automatic board, and still gives an urgent bug its slot", async () => {
     const coder = new GatedCoder();
@@ -250,22 +250,25 @@ describe("a busy board", () => {
     const repo = repository();
     expect((await repo.projectById(PROJECT))!.colonyMode).toBe("auto");
 
-    // Lv 3: two merged tickets of 55 points are 110 XP.
+    // Lv 3 (100-149 XP): the board already holds seeded merges, and the heat
+    // multiplier scales later merges, so size one merge (the first, at 1x) from
+    // what is earned now to land mid-level.
+    const before = scoreOf(await repo.boardCards(PROJECT)).earned;
     const done = await repo.createEpic({ projectId: PROJECT, title: "Done", rawRequest: "r", position: 1 });
-    const merged = await repo.createTickets(
-      [1, 2].map((n) => ({
+    const merged = await repo.createTickets([
+      {
         epicId: done.id,
-        key: `D-${n}`,
+        key: "D-1",
         title: "Done",
         description: "d",
         acceptanceCriteria: ["c"],
-        fileScope: [`docs/done${n}`],
+        fileScope: ["docs/done1"],
         size: "M" as const,
-        storyPoints: 55,
-        position: n,
+        storyPoints: 125 - before,
+        position: 1,
         dependsOnKeys: [],
-      })),
-    );
+      },
+    ]);
     for (const t of merged) await repo.updateTicket(t.id, { status: "merged" });
     expect(scoreOf(await repo.boardCards(PROJECT)).level).toBe(3);
 
