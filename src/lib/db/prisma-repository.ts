@@ -2970,13 +2970,18 @@ export class PrismaRepository implements Repository {
     if (!needsRebalance(cards.map((c) => c.position))) return;
 
     const fresh = rebalance(cards.length);
-    await db.$transaction(
-      cards.map((card, i) =>
-        card.kind === "epic"
-          ? db.epic.update({ where: { id: card.id }, data: { position: fresh[i]! } })
-          : db.ticket.update({ where: { id: card.id }, data: { position: fresh[i]! } }),
-      ),
-    );
+    // Two moves in one column rebalance at once; their multi-row updates
+    // deadlock on Postgres (a 500), so take turns per project.
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${projectId}))`;
+      for (const [i, card] of cards.entries()) {
+        if (card.kind === "epic") {
+          await tx.epic.update({ where: { id: card.id }, data: { position: fresh[i]! } });
+        } else {
+          await tx.ticket.update({ where: { id: card.id }, data: { position: fresh[i]! } });
+        }
+      }
+    });
   }
 }
 
