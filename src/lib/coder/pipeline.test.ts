@@ -34,7 +34,7 @@ import {
 } from "@/lib/sandbox/workspace";
 import { MockVcsClient, type VcsClient, resetVcs, setVcs } from "@/lib/vcs";
 import { publish } from "@/lib/events/bus";
-import { noteTexts } from "./notes";
+import { addNote, noteTexts } from "./notes";
 import { resetEnvCache } from "@/lib/secrets/env";
 import {
   MockArchitectAgent,
@@ -678,11 +678,38 @@ describe("the Reviewer Agent pipeline", () => {
     expect(brief).toContain("- def5678 T-1: validate input");
   });
 
-  it("parks a conflict for a person once the Reviewer Agent is out of goes", async () => {
+  it("rebuilds a conflict the Reviewer Agent is out of goes on, on the current code, rather than park it", async () => {
     const reviewer = new StubReviewer();
     useAgents(new StubCoder(writesInScope()), reviewer);
     const ticket = await seedTicket();
     const pull = await openPullRequestFor(ticket, true);
+    const oldBranch = (await repository().ticketDetail(ticket.id))!.branchName;
+    await repository().updateTicket(ticket.id, { attempts: ATTEMPT_DEFAULTS.review });
+    MockVcsClient.setPull(pull.number, { mergeable: false });
+
+    await reviewPullRequest(PROJECT, pull.number, pull.headSha);
+
+    // Not parked: the old pull request is closed, its branch kept, and the
+    // Coder builds the change again from the current code, on a new one.
+    expect(reviewer.reviews).toHaveLength(0);
+    expect((await new MockVcsClient(REPO).pullRequest(pull.number)).state).toBe("closed");
+    await until(async () => {
+      const t = (await repository().ticketDetail(ticket.id))!;
+      return t.prNumber !== null && t.prNumber !== pull.number;
+    }, "the rebuilt pull request");
+    const rebuilt = (await repository().ticketDetail(ticket.id))!;
+    expect(rebuilt.status).not.toBe("blocked");
+    expect(rebuilt.branchName).not.toBe(oldBranch);
+    expect((await noteTexts(PROJECT, ticket.id)).some((n) => n.includes(`on the branch ${oldBranch}`))).toBe(true);
+
+  });
+
+  it("parks a conflict for the person, asking which change should win, when the ticket was already rebuilt once", async () => {
+    const reviewer = new StubReviewer();
+    useAgents(new StubCoder(writesInScope()), reviewer);
+    const ticket = await seedTicket();
+    const pull = await openPullRequestFor(ticket, true);
+    await addNote(PROJECT, ticket.id, "Rebuilt on the current code after a conflict the review could not resolve. The previous attempt is pull request #1.");
     await repository().updateTicket(ticket.id, { attempts: ATTEMPT_DEFAULTS.review });
     MockVcsClient.setPull(pull.number, { mergeable: false });
 
@@ -692,7 +719,9 @@ describe("the Reviewer Agent pipeline", () => {
     expect(reviewer.reviews).toHaveLength(0);
     expect(after.status).toBe("blocked");
     expect(after.stalledIn).toBe("in_review");
-    expect(after.blockedReason).toContain(`#${pull.number} conflicts with formic/integration`);
+    expect(after.blockedReason).toContain(`#${pull.number} conflicts with`);
+    expect(after.blockedReason).toContain("which should win");
+    expect((await new MockVcsClient(REPO).pullRequest(pull.number)).state).toBe("open");
   });
 
   it("brings the base in through GitHub when the sandbox cannot fetch it", async () => {

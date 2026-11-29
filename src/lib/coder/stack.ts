@@ -3,7 +3,8 @@ import "server-only";
 import { repository } from "@/lib/db";
 import type { TicketDetail } from "@/lib/db/repository";
 import type { BoardCard } from "@/lib/domain/entities";
-import { readiness } from "@/lib/domain/stack";
+import { readiness, stackable } from "@/lib/domain/stack";
+import { pathInScope } from "@/lib/domain/scope";
 import { publish } from "@/lib/events/bus";
 import type { VcsClient } from "@/lib/vcs";
 import { credentialsForProject } from "@/lib/auth/credentials";
@@ -33,6 +34,55 @@ export async function stackBase(
   const below = await repo.ticketDetail(ready.onto.id);
   if (!below?.branchName) return null;
   return { id: below.id, key: below.key, branch: below.branchName };
+}
+
+/**
+ * A ticket starting fresh while an open pull request changes files in its
+ * scope builds on that pull request, as it would on a prerequisite: it is
+ * made to depend on that ticket, and stackBase then starts it from that
+ * branch.
+ *
+ * A ticket in review holds no reservation (docs/concurrency.md), so another
+ * could start on the same files from the merge target, without the change in
+ * review, and the second of the two to merge met a conflict. Built on top it
+ * sees that change, and is moved onto the merge target once it lands. It
+ * merges after it, where before it would have conflicted with it.
+ *
+ * Judged on the files the pull request really changes, not its scope, which
+ * is often a whole directory. Several open pull requests: the one sharing the
+ * most files, since a branch has one base. Only for a ticket with nothing
+ * else open to build on; one stacked on a prerequisite already has its base.
+ */
+export async function stackOnOverlap(projectId: string, ticket: TicketDetail, client: VcsClient, target: string): Promise<void> {
+  if (ticket.prNumber || ticket.fileScope.length === 0) return;
+  const repo = repository();
+  const cards = await repo.boardCards(projectId);
+  const card = cards.find((c) => c.id === ticket.id);
+  if (!card) return;
+  const ready = readiness(card, cards);
+  if (!ready.ready || ready.onto) return;
+
+  let best: { card: BoardCard; files: string[] } | null = null;
+  for (const other of cards) {
+    if (other.id === card.id || other.archived || !stackable(other) || other.dependsOn.includes(card.id)) continue;
+    const detail = await repo.ticketDetail(other.id);
+    if (!detail?.branchName) continue;
+    const changed = await client.compare(target, detail.branchName).then((c) => c.files, () => [] as string[]);
+    const shared = changed.filter((f) => pathInScope(f, ticket.fileScope));
+    if (shared.length > 0 && shared.length > (best?.files.length ?? 0)) best = { card: other, files: shared };
+  }
+  if (!best) return;
+  // A branch that conflicts with the merge target is no base to build on.
+  const pull = await client.pullRequest(best.card.prNumber!).catch(() => null);
+  if (!pull || pull.state !== "open" || pull.mergeable === false) return;
+
+  await repo.addDependencies([{ ticketId: ticket.id, dependsOnTicketId: best.card.id }]);
+  const listed = best.files.slice(0, 3).join(", ") + (best.files.length > 3 ? ` and ${best.files.length - 3} more` : "");
+  const text =
+    `${best.card.key}'s pull request, still in review, changes files ${ticket.key} works in (${listed}). ` +
+    `${ticket.key} builds on it rather than beside it, so the two cannot conflict, and merges after it.`;
+  await repo.addCardChatMessage({ projectId, cardKind: "ticket", cardId: ticket.id, role: "assistant", content: text });
+  await publish(projectId, { type: "ticket.reply", ticketId: ticket.id, agent: "Coder Agent", text });
 }
 
 /** Tells the ticket's chat what it is stacked on, and what that means. */

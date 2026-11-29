@@ -501,6 +501,11 @@ export class GitHubClient implements VcsClient {
     return stale.map((p) => p.number);
   }
 
+  async closePullRequest(number: number, reason: string): Promise<void> {
+    await this.comment(number, reason);
+    await this.request("PATCH", `/pulls/${number}`, { state: "closed" });
+  }
+
   async dispatchWorkflow(file: string, ref: string, inputs: Record<string, string>): Promise<void> {
     await this.request("POST", `/actions/workflows/${encodeURIComponent(file)}/dispatches`, {
       ref,

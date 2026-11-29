@@ -375,6 +375,11 @@ export class GitLabClient implements VcsClient {
     return stale.map((m) => m.iid);
   }
 
+  async closePullRequest(number: number, reason: string): Promise<void> {
+    await this.comment(number, reason);
+    await this.api(`/merge_requests/${number}`, { method: "PUT", body: { state_event: "close" } });
+  }
+
   async retargetPullRequest(number: number, baseBranch: string): Promise<void> {
     await this.api(`/merge_requests/${number}`, { method: "PUT", body: { target_branch: baseBranch } });
   }
