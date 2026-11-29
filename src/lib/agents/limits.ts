@@ -4,7 +4,8 @@
  * A CLI agent that runs out of its plan, or whose sign-in has lapsed, exits
  * with a one-line reason and a nonzero code. GitHub only reports "failure";
  * the reason is in the log. This turns that log into something a card can
- * say, and, for a usage limit, the moment the agent can work again.
+ * say, and, for a usage limit, the moment the agent can work again: from
+ * Claude Code's own report of it, or for a CLI with none, from its words.
  *
  * No server imports: pure text in, a diagnosis out.
  */
@@ -25,7 +26,7 @@ export type Diagnosis =
 /* ------------------------------------------------------------------------ */
 
 const TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s?/;
-const ANSI = /\u001b\[[0-9;]*m/g;
+const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 interface Line {
   text: string;
@@ -195,100 +196,66 @@ export function finalMessage(log: string): string | null {
   return last?.kind === "thought" ? last.text : null;
 }
 
-/* ------------------------------------------------------------------------ */
-/* Clock times in a named zone.                                              */
-/* ------------------------------------------------------------------------ */
-
-/** Minutes the zone is ahead of UTC at that instant. */
-function zoneOffset(zone: string, at: Date): number {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-    })
-      .formatToParts(at)
-      .map((p) => [p.type, Number(p.value)]),
-  );
-  const asUtc = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!);
-  return Math.round((asUtc - at.getTime()) / 60_000);
-}
-
-function validZone(zone: string | undefined): string {
-  if (!zone) return "UTC";
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return zone;
-  } catch {
-    return "UTC";
+/**
+ * Claude Code's own word on its plan's limit. With `--output-format
+ * stream-json` it prints a `rate_limit_event` whenever the limit's state
+ * changes, read from the API's own headers:
+ * `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795998600,…}}`.
+ * The last one is the state the run ended in; null when the log has none.
+ */
+export function reportedLimit(log: string): { limited: boolean; until: Date | null } | null {
+  let found: { limited: boolean; until: Date | null } | null = null;
+  for (const { text } of lines(log)) {
+    if (!text.startsWith('{"type":"rate_limit_event"')) continue;
+    let info: { status?: unknown; resetsAt?: unknown; isUsingOverage?: unknown } | undefined;
+    try {
+      info = (JSON.parse(text) as { rate_limit_info?: typeof info }).rate_limit_info;
+    } catch {
+      continue;
+    }
+    if (!info || typeof info.status !== "string") continue;
+    // Past the limit on paid overage, the run carries on: not out of usage.
+    const limited = info.status === "rejected" && info.isUsingOverage !== true;
+    const until = typeof info.resetsAt === "number" ? new Date(info.resetsAt * 1000) : null;
+    found = { limited, until: limited ? until : null };
   }
+  return found;
 }
 
-/** The instant a wall-clock time in a zone falls on. */
-function inZone(zone: string, y: number, mo: number, d: number, h: number, mi: number): Date {
-  const guess = Date.UTC(y, mo, d, h, mi);
-  const first = guess - zoneOffset(zone, new Date(guess)) * 60_000;
-  return new Date(guess - zoneOffset(zone, new Date(first)) * 60_000);
-}
-
-/** Today's date in a zone. */
-function dateIn(zone: string, at: Date): { y: number; mo: number; d: number } {
-  const local = new Date(at.getTime() + zoneOffset(zone, at) * 60_000);
-  return { y: local.getUTCFullYear(), mo: local.getUTCMonth(), d: local.getUTCDate() };
-}
+/* ------------------------------------------------------------------------ */
+/* When a CLI with no report of its own says it can work again.              */
+/* ------------------------------------------------------------------------ */
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /**
- * "resets 6:30pm (UTC)", "resets Oct 2, 5pm (America/New_York)",
- * "try again at 9:14 AM": the next moment that clock time comes round.
+ * Codex's "try again at 3:15 PM" or "try again at Oct 2nd, 2026 5:00 PM": the
+ * next time that clock time comes round. Codex prints the runner's local
+ * time, and hosted runners keep UTC.
  */
 function nextClockTime(text: string, now: Date): Date | null {
   const m =
-    /(?:resets?|try again at|available at)\s+(?:(?:on\s+)?([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4})\s+)?(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b(?:\s*\(([^)]+)\))?/i.exec(
-      text,
-    );
+    /try again at\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4})\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text);
   if (!m) return null;
-  const [, mon, day, year, hour, minute, meridiem, zoneName] = m;
-  let h = Number(hour);
-  if (meridiem) {
-    if (h > 12) return null;
-    h = (h % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0);
-  } else if (!minute) {
-    // A bare number is too ambiguous to count down to.
-    return null;
-  }
-  if (h > 23) return null;
+  const [, mon, day, year, hour, minute, meridiem] = m;
+  if (Number(hour) > 12) return null;
+  const h = (Number(hour) % 12) + (meridiem!.toLowerCase() === "pm" ? 12 : 0);
   const mi = Number(minute ?? 0);
-  const zone = validZone(zoneName?.trim());
-  const today = dateIn(zone, now);
-
   if (mon && day) {
     const mo = MONTHS.indexOf(mon.toLowerCase());
     if (mo === -1) return null;
-    let y = year ? Number(year) : today.y;
-    let at = inZone(zone, y, mo, Number(day), h, mi);
+    let y = year ? Number(year) : now.getUTCFullYear();
     // "Jan 2" read in late December is next year's.
-    if (!year && at.getTime() < now.getTime() - 86_400_000) {
-      y += 1;
-      at = inZone(zone, y, mo, Number(day), h, mi);
-    }
-    return at;
+    if (!year && Date.UTC(y, mo, Number(day), h, mi) < now.getTime() - 86_400_000) y += 1;
+    return new Date(Date.UTC(y, mo, Number(day), h, mi));
   }
-
-  let at = inZone(zone, today.y, today.mo, today.d, h, mi);
-  if (at.getTime() <= now.getTime()) at = inZone(zone, today.y, today.mo, today.d + 1, h, mi);
-  return at;
+  const at = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, mi);
+  return new Date(at > now.getTime() ? at : at + 86_400_000);
 }
 
-/** "try again in 4 days 3 hours 20 minutes", "retry in 23.4s", "in 2h 30m". */
+/** "try again in 4 days 3 hours 20 minutes", "retry in 23.4s". */
 function afterDuration(text: string, now: Date): Date | null {
-  const m = /(?:try again|retry|resets?|available)\s+in\s+((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(text);
+  const m = /(?:try again|retry)\s+in\s+((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(text);
   if (!m) return null;
   let ms = 0;
   for (const [, n, unit] of m[1]!.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/gi)) {
@@ -302,38 +269,23 @@ function afterDuration(text: string, now: Date): Date | null {
   return ms > 0 ? new Date(now.getTime() + ms) : null;
 }
 
-/** Claude Code's older form: "Claude AI usage limit reached|1759262400". */
-function epochReset(text: string): Date | null {
-  const m = /limit reached\|(\d{9,13})/i.exec(text);
-  if (!m) return null;
-  const n = Number(m[1]);
-  return new Date(n < 1e12 ? n * 1000 : n);
-}
-
 /* ------------------------------------------------------------------------ */
 /* What the line means.                                                      */
 /* ------------------------------------------------------------------------ */
 
 /**
- * A usage limit, in the words a provider or a CLI uses for one.
+ * A usage limit, for an agent that does not report its own (Codex, Gemini
+ * CLI, an API key on Formic's loop): only the words a provider refuses with.
+ * Codex says "You've hit your usage limit … try again at 3:15 PM"; Gemini
+ * says "Quota exceeded" or RESOURCE_EXHAUSTED; an API says 429.
  *
- * A bare status code is not one of them. An agent runs the project's own
- * tools, and their output is full of numbers that look like codes: a listing
- * prints "429 src/lib/db/repository-contract.test.ts" — a line count — and a
- * test run can print "402 passing". Reading either as a provider's refusal
- * tells the person their plan is spent and marks the agent out of usage it
- * never used, so a code counts only where the log says it is one: "status
- * code 429", `{"code": 429}`, "error 429".
- *
- * A rate limit is a refusal, not a mention of one, for the same reason: an
- * agent rewriting a test named "Rate-limit the merge queue" printed it, and
- * the card reported a plan out of usage while the account was fine. So the
- * phrase has to be one a provider refuses with — "rate limit exceeded",
- * "rate_limit_error", "Rate Limit Reached" — or the words a person is told
- * with, "hit your rate limit", "too many requests".
+ * A mention is not a refusal. A run prints the project's own tests and
+ * tickets, so the bare words "usage limit" or "rate limit" never count, and
+ * a status code counts only where the log says it is one ("status code
+ * 429", `{"code": 429}`): a line count prints "429 src/lib/db/…".
  */
 const LIMIT =
-  /(hit your (?:session |weekly |daily |usage |5-hour |monthly |rate )?limit|usage limit|(?:session|weekly|daily|5-hour|opus|sonnet) limit reached|limit reached\||rate[ _-]?limit(?:s|ed|ing)?[ _-]?(?:error|reached|exceeded|hit|exhausted)|quota exceeded|insufficient[_ ]quota|exhausted your|resource_exhausted|too many requests|(?:http|status|status_?code|error|response|code)\W{0,6}429\b)/i;
+  /(hit your (?:usage |rate )?limit|rate[ _-]?limit(?:ed)?[ _-]?(?:error|reached|exceeded)|quota exceeded|insufficient[_ ]quota|exhausted your (?:daily )?quota|resource_exhausted|too many requests|(?:http|status|status_?code|error|response|code)\W{0,6}429\b)/i;
 /**
  * A balance problem, narrowly read. A quota is an allowance, not a balance,
  * so `insufficient_quota` belongs to LIMIT: proxies report a spent usage
@@ -398,26 +350,44 @@ export function formatReset(at: Date): string {
   }).format(at)} UTC`;
 }
 
+/** "Claude Code hit its usage limit: …", with when it can work again if known. */
+function limitMessage(label: string, quoted: string, until: Date | null): string {
+  const said = quoted ? `: ${quoted}` : ".";
+  return until
+    ? `${label} hit its usage limit${said} It can work again at ${formatReset(until)}. Move the card back then, or switch this column to an agent on another account.`
+    : `${label} hit its usage limit${said} Try again later, or switch this column to an agent on another account.`;
+}
+
 /**
  * What an agent's failure means, from the text it printed.
  *
- * `label` names the agent ("Claude Code"). `now` is only a fallback: a line
- * with a timestamp is read against its own time, so a log collected late
- * still resolves "resets 6:30pm" to the right day.
+ * `label` names the agent ("Claude Code"). `reportsLimits` is for an agent
+ * that reports its own limit (see `reportedLimit`): then only that report
+ * counts, and no line of text can mark it out of usage. `now` is only a
+ * fallback: a line with a timestamp is read against its own time.
  *
  * Only the lines the job wrote itself are read. The agent's own output — what
  * it read, ran and printed — is passed over: a run working on this repository
  * has Formic's own tests and fixtures in front of it, and those quote the
- * words a plan running out is reported with, which is not the same thing as a
- * provider saying them (see `QUOTED_CODE`).
+ * words a plan running out is reported with (see `QUOTED_CODE`).
  */
-export function diagnose(text: string, label: string, now = new Date()): Diagnosis | null {
+export function diagnose(
+  text: string,
+  label: string,
+  { reportsLimits = false, now = new Date() }: { reportsLimits?: boolean; now?: Date } = {},
+): Diagnosis | null {
+  if (reportsLimits) {
+    const reported = reportedLimit(text);
+    if (reported?.limited) {
+      const last = lastWords(text);
+      return { kind: "limit", until: reported.until, message: limitMessage(label, last ? `"${last}"` : "", reported.until) };
+    }
+  }
   const all = stepOutput(text);
   // The job's own words sit at the end; read from there.
   for (let i = all.length - 1; i >= 0; i--) {
     const { text: line, at, carried } = all[i]!;
     if (carried || QUOTED_CODE.test(line)) continue;
-    const when = at ?? now;
     const quoted = `"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`;
 
     if (CREDIT.test(line)) {
@@ -427,15 +397,9 @@ export function diagnose(text: string, label: string, now = new Date()): Diagnos
         message: `${label} is out of credit: ${quoted} Top the account up, or switch this column to an agent on another account.`,
       };
     }
-    if (LIMIT.test(line)) {
-      const until = epochReset(line) ?? nextClockTime(line, when) ?? afterDuration(line, when);
-      return {
-        kind: "limit",
-        until,
-        message: until
-          ? `${label} hit its usage limit: ${quoted} It can work again at ${formatReset(until)}. Move the card back then, or switch this column to an agent on another account.`
-          : `${label} hit its usage limit: ${quoted} Try again later, or switch this column to an agent on another account.`,
-      };
+    if (!reportsLimits && LIMIT.test(line)) {
+      const until = nextClockTime(line, at ?? now) ?? afterDuration(line, at ?? now);
+      return { kind: "limit", until, message: limitMessage(label, quoted, until) };
     }
     if (AUTH.test(line)) {
       return {

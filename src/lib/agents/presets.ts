@@ -201,8 +201,8 @@ function usageMarked(preset: AgentPreset, now: number): boolean {
  * it and every agent on the same account, and returns the ids it lifted, for
  * the caller to publish `agent.limited` (until null) for each.
  *
- * This is what keeps a mark honest. A limit is read off text, and text can
- * be wrong; a model that answers is not. Without it a wrong reading held
+ * This is what keeps a mark honest. For a CLI with no report of its own, a
+ * limit is read off text, and text can be wrong; a model that answers is not. Without it a wrong reading held
  * every agent on the key out for hours while the same account kept working,
  * and the PM, running on it, told the person it was out of usage.
  */

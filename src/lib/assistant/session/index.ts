@@ -4,7 +4,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { createPmToken, revokePmTokens } from "@/lib/access-tokens";
 import { assistantAgentFor, markKeyLimited, type CliAgent } from "@/lib/agents/presets";
-import { diagnose, formatReset } from "@/lib/agents/limits";
+import { formatReset } from "@/lib/agents/limits";
 import { workedOn } from "@/lib/agents/limit-lift";
 import { signingSecret } from "@/lib/auth/session";
 import { credentialsForProject } from "@/lib/auth/credentials";
@@ -310,6 +310,7 @@ async function runInSandbox(input: Omit<Parameters<typeof runE2bTurn>[0], "onIte
     reply: result.reply,
     failure: result.failure,
     changeSha: result.changeSha,
+    limited: result.limited,
   });
   if (result.changeSha) {
     const project = await projectFor(projectId);
@@ -471,6 +472,8 @@ export interface TurnOutcome {
   failure: string | null;
   /** The head of the branch the job kept the PM's change on, if it changed anything. */
   changeSha: string | null;
+  /** Claude Code reported its plan's limit (see reportedLimit), resetting at `until` if it said. */
+  limited?: { until: Date | null };
 }
 
 /**
@@ -494,10 +497,9 @@ export async function finishSessionTurn(input: {
   await repo.updatePmSession(projectId, { turnJob: null, handoff: null, lastTurnAt: new Date() });
 
   const reply = outcome.reply?.trim() ?? "";
-  // A PM that replied reached its model: whatever its failure text says, its
-  // account is not out of usage.
-  const limit = outcome.failure && !reply ? diagnose(outcome.failure, "The PM") : null;
-  if (limit?.kind === "limit") {
+  // A PM that replied reached its model: its account is not out of usage.
+  const limit = !reply ? outcome.limited : undefined;
+  if (limit) {
     // Out of usage is not a broken session: keep it, retry nothing, and keep
     // the PM asleep until the window resets so wake-ups stop spending.
     const at = await markPmLimited(projectId, limit.until);

@@ -2,6 +2,7 @@ import "server-only";
 
 import { gunzipSync, gzipSync } from "node:zlib";
 
+import { reportedLimit } from "@/lib/agents/limits";
 import { cloneUrl } from "@/lib/coder/checkout";
 import { repository } from "@/lib/db";
 import { readStreamLine, type StreamItem } from "@/lib/runner/stream";
@@ -77,6 +78,8 @@ export interface E2bTurnResult {
   branch: string;
   /** The head of the turn's staging branch, when the PM committed something. */
   changeSha: string | null;
+  /** Claude Code reported its plan's limit. */
+  limited?: { until: Date | null };
 }
 
 /** The sandbox could not be had at all: the turn goes to CI instead. */
@@ -277,7 +280,9 @@ export async function runE2bTurn(input: E2bTurnInput): Promise<E2bTurnResult> {
       : result.isError || done.exitCode !== 0
         ? failure("Claude Code stopped with an error", { stdout: result.reply ?? "", stderr: done.stderr })
         : null;
-    return await ended(sandbox, input, { reply: why ? null : result.reply, failure: why, sessionId, changeSha });
+    const reported = reportedLimit(stream);
+    const limited = why && reported?.limited ? { until: reported.until } : undefined;
+    return await ended(sandbox, input, { reply: why ? null : result.reply, failure: why, sessionId, changeSha, limited });
   } catch (e) {
     return await ended(sandbox, input, { failure: `The PM's sandbox failed: ${e instanceof Error ? e.message : String(e)}` });
   }
@@ -287,7 +292,7 @@ export async function runE2bTurn(input: E2bTurnInput): Promise<E2bTurnResult> {
 async function ended(
   sandbox: PmSandbox,
   input: E2bTurnInput,
-  outcome: { reply?: string | null; failure: string | null; sessionId?: string; changeSha?: string | null },
+  outcome: Pick<E2bTurnResult, "failure" | "limited"> & { reply?: string | null; sessionId?: string; changeSha?: string | null },
 ): Promise<E2bTurnResult> {
   const sessionId = outcome.sessionId ?? input.sessionId;
   let file: PackedFile = "";
@@ -308,6 +313,7 @@ async function ended(
     file,
     branch,
     changeSha: outcome.changeSha ?? null,
+    limited: outcome.limited,
   };
 }
 
