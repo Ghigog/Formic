@@ -3,6 +3,7 @@ import { act, render } from "@testing-library/react";
 import type { BoardCard } from "@/lib/domain/entities";
 import { ColonyProvider, useColony, type ColonyApi } from "./colony";
 import { SoundEngine } from "./sound";
+import { ColonyFx } from "./fx";
 import { STUCK_RUN } from "@/lib/domain/notice";
 import { makeCard, makeEpicWithChildren } from "@/test/cards";
 
@@ -156,6 +157,29 @@ describe("ColonyProvider stuck run", () => {
     rerender(tree([{ ...stuck, blockedReason: `${STUCK_RUN}\nRun 2 last edited b.ts` }]));
     await settle();
     expect(play.mock.calls.filter(([n]) => n === "reject")).toHaveLength(1);
+  });
+
+  it("pops '<key> updated' when an agent finishes a To Do card", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    Element.prototype.animate = vi.fn() as never;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.spyOn(SoundEngine.prototype, "play").mockImplementation(() => {});
+    const pop = vi.spyOn(ColonyFx.prototype, "pop");
+    const working = makeCard({ status: "ready", workingSince: "2024-01-01T00:00:00.000Z" } as never);
+    const done = { ...working, workingSince: null } as BoardCard;
+    const tree = (cards: BoardCard[]) => (
+      <ColonyProvider storageKey="colony-test-finished" cards={cards} extras={{}}>
+        <Board cards={cards} onApi={() => {}} />
+      </ColonyProvider>
+    );
+    const { rerender } = render(tree([working]));
+    await settle(100);
+    rerender(tree([done]));
+    await settle();
+    const subs = pop.mock.calls.map((c) => c[3]);
+    expect(subs).toContain(`${done.key} updated`);
+    expect(subs.join("|")).not.toContain("ready to move");
   });
 });
 
