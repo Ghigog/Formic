@@ -16,7 +16,7 @@ import type {
 } from "./ports";
 import { budgetTokens } from "./ports";
 import { repository } from "@/lib/db";
-import { isQuestion, markMockupShown, questionMessage, questionReason, type AgentQuestion } from "@/lib/domain/question";
+import { mockupAccepted, isQuestion, markMockupShown, questionMessage, questionReason, type AgentQuestion } from "@/lib/domain/question";
 import { mockupMarker, type Mockup } from "@/lib/domain/mockup";
 import type { MockupRequest } from "./prompts";
 import { vcs } from "@/lib/vcs";
@@ -351,7 +351,7 @@ export async function showMockup(
  */
 export async function mockupRequestFor(projectId: string, epicId: string): Promise<MockupRequest | undefined> {
   const notes = await epicNoteTexts(projectId, epicId);
-  if (!/\bmockup\b/i.test(notes.at(-1) ?? "")) return undefined;
+  if (!mockupAccepted(notes.at(-1))) return undefined;
   try {
     const project = await projectFor(projectId);
     const { repoToken } = await credentialsForProject(project);
