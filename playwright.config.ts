@@ -48,10 +48,10 @@ const storageState = {
 /**
  * Each server's database. CI gives each server a fresh Postgres database, so
  * the suite runs on the store production runs. Unset, a server keeps its
- * board in memory.
+ * board in memory. Saving an API key on Postgres needs FORMIC_SECRET.
  */
 function database(url: string | undefined): Record<string, string> {
-  return url ? { DATABASE_URL: url } : {};
+  return url ? { DATABASE_URL: url, FORMIC_SECRET: "e2e-main-secret-at-least-32-bytes-long" } : {};
 }
 
 export default defineConfig({
@@ -59,9 +59,10 @@ export default defineConfig({
   outputDir: "./e2e/.results",
 
   /*
-   * One worker per server, and each server has its own in-memory store.
+   * One worker per server, and each server has its own store: its own
+   * database, or its own memory.
    *
-   * Without a DATABASE_URL a server keeps one board in memory. Two workers on
+   * A server keeps one board, in memory or in its database. Two workers on
    * one server would be moving cards on the same board and reading each
    * other's writes; tests that mutate put the card back where they found it
    * (see e2e/board.ts), which only works if nothing else is moving at the
@@ -127,7 +128,8 @@ export default defineConfig({
     env: { ...process.env, AGENT_PROVIDER: "mock", ...database(process.env.E2E_DATABASE_URL) } as Record<string, string>,
     url: `${baseURL}/api/health`,
     /*
-     * A fresh server, and therefore a fresh in-memory store, for every run.
+     * A fresh server, and therefore a fresh in-memory store (or a fresh CI
+     * database), for every run.
      *
      * Reusing one would mean each run starts on the board the last run left
      * behind — cards in other columns, captures that were never deleted —
@@ -152,6 +154,9 @@ export default defineConfig({
       FORMIC_URL: accountsURL,
       FORMIC_SECRET: "e2e-accounts-secret-at-least-32-bytes",
       FORMIC_ALLOWED_USERS: "",
+      // An empty database starts with the unowned demo board the first
+      // person to sign in adopts; accounts mode does not seed it by default.
+      FORMIC_SEED_DEMO: "1",
       ...database(process.env.E2E_ACCOUNTS_DATABASE_URL),
     } as Record<string, string>,
     url: `${accountsURL}/api/health`,

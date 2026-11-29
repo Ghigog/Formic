@@ -179,7 +179,8 @@ jobs:
           kill "$(cat server.pid)" 2>/dev/null || true
 
       # The board in a real browser: drags, round trips, the production build,
-      # on the in-memory store the suite is written against.
+      # on Postgres, the store production uses: one fresh database for each
+      # of the suite's two servers.
       #
       # The runner image ships Chromium: point Playwright at it rather than
       # downloading one with `playwright install`.
@@ -193,10 +194,20 @@ jobs:
           echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE=$chromium" >> "$GITHUB_ENV"
           "$chromium" --version
 
-      # Starts the server on the build above rather than building again.
+      - name: Create the suite's databases
+        run: |
+          for db in formic_e2e formic_e2e_accounts; do
+            psql postgresql://formic:formic@localhost:5432/formic -c "CREATE DATABASE $db"
+            DATABASE_URL=postgresql://formic:formic@localhost:5432/$db bash scripts/db-push.sh
+          done
+
+      # Starts the servers on the build above rather than building again.
       - run: npm run test:e2e
         env:
           E2E_SKIP_BUILD: "1"
+          E2E_DATABASE_URL: postgresql://formic:formic@localhost:5432/formic_e2e
+          E2E_ACCOUNTS_DATABASE_URL: postgresql://formic:formic@localhost:5432/formic_e2e_accounts
+          FORMIC_SECRET: e2e-main-secret-at-least-32-bytes-long
 
       # Screenshots and axe scans from e2e/evidence.spec.ts, and the bundle
       # stats above: what the Sentinels read about the running app.

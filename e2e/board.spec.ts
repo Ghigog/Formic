@@ -30,7 +30,8 @@ test("renders the five columns and the ambient drawer", async ({ page }) => {
   for (const name of COLUMNS) {
     await expect(column(page, name)).toBeVisible();
   }
-  await expect(page.getByText(/agents? active in|Colony idle/)).toBeVisible();
+  // The drawer has a desktop and a mobile line; an idle board shows both texts.
+  await expect(page.getByText(/agents? active in|Colony idle/).locator("visible=true")).toBeVisible();
 });
 
 test("a drag moves the card and fires exactly one transition", async ({ page }) => {
