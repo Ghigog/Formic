@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { waitingOnReason } from "@/lib/domain/notice";
-import { addFollowUpTicket, answerFollowUp, nextTicketKey, recordFollowUps, requestFix, waitingOnFixReason } from "./follow-ups";
+import { addFollowUpTicket, answerFollowUp, fixScope, nextTicketKey, recordFollowUps, requestFix, waitingOnFixReason } from "./follow-ups";
 import { repository } from "@/lib/db";
 import type { FollowUp } from "@/lib/agents/follow-ups";
 
@@ -197,6 +197,20 @@ describe("addFollowUpTicket", () => {
     expect(card.position).toBeGreaterThanOrEqual(Math.max(...todo));
   });
 
+  it("scopes the new ticket to the files the agent named, with its done-when as the criterion", async () => {
+    // A test fix that took its parent's scope held the production scorer and
+    // not the test, so the only in-scope change was the wrong one.
+    const { ticket } = await seed();
+    const card = await addFollowUpTicket(PROJECT, (await repository().ticketDetail(ticket.id))!, {
+      ...followUp,
+      scope: ["src/lib/board/busy-board.test.ts"],
+      done: "The Lv 3 burst test passes in any order.",
+    });
+    const added = (await repository().ticketDetail(card.id))!;
+    expect(added.fileScope).toEqual(["src/lib/board/busy-board.test.ts"]);
+    expect(added.acceptanceCriteria).toEqual(["The Lv 3 burst test passes in any order."]);
+  });
+
   it("keeps a source on a real Epic on that Epic", async () => {
     const { epic, ticket } = await seed();
     const card = await addFollowUpTicket(PROJECT, (await repository().ticketDetail(ticket.id))!, followUp);
@@ -243,6 +257,20 @@ describe("a fix raised from red CI", () => {
     expect((await repo.boardCards(PROJECT)).filter((c) => c.workType === "bug" && c.epicId === epic.id)).toHaveLength(1);
     expect((await repo.cardById(second!.id))!.dependsOn).toContain(first.id);
     expect(await asks()).toBe(1);
+  });
+
+  it("scopes the fix to the failing test's file as well, and says when it is done", async () => {
+    const failing = { ...fix, assertion: "expected 1 to be 3 (src/lib/board/busy-board.test.ts:296)", bug: { ...fix.bug, scope: ["src/lib/db/scoring.ts"] } };
+    expect(fixScope(failing)).toEqual(["src/lib/db/scoring.ts", "src/lib/board/busy-board.test.ts"]);
+    // Already covered by a directory in scope: nothing added. A bare name with no path: nothing guessed.
+    expect(fixScope({ ...failing, bug: { ...failing.bug, scope: ["src/lib/board/"] } })).toEqual(["src/lib/board/"]);
+    expect(fixScope(fix)).toEqual(["OverlayServiceTest.kt"]);
+
+    const { ticket } = await seed();
+    const card = await requestFix(PROJECT, (await repository().ticketDetail(ticket.id))!, failing);
+    const bug = (await repository().ticketDetail(card.id))!;
+    expect(bug.fileScope).toContain("src/lib/board/busy-board.test.ts");
+    expect(bug.acceptanceCriteria[0]).toContain(`${fix.check} passes`);
   });
 
   it("raises a new fix once the earlier one for the same failure has merged", async () => {

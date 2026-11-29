@@ -16,6 +16,14 @@ export interface FollowUp {
   points: StoryPoints | null;
   /** "needed" goes straight onto the board; "nice" asks the person. */
   need: FollowUpNeed;
+  /**
+   * The files the work is in, as the agent that found it names them (a
+   * failing test's own file included). Absent or empty: the ticket it came
+   * from lends its scope, which may hold none of the files the work needs.
+   */
+  scope?: string[];
+  /** When the work is done, in a sentence: the new ticket's acceptance criterion. */
+  done?: string;
   /** What became of it. Absent on a legacy follow-up, still answered in the drawer. */
   outcome?: FollowUpOutcome;
 }
@@ -31,6 +39,7 @@ export type FollowUpOutcome =
 export const MAX_FOLLOW_UPS = 5;
 const MAX_TITLE = 120;
 const MAX_WHY = 1_000;
+const MAX_SCOPE = 20;
 
 const pointsSchema = z
   .number()
@@ -58,6 +67,19 @@ const followUpSchema = z.object({
   why: z.string().transform((s) => s.trim().slice(0, MAX_WHY)),
   points: pointsSchema.optional().transform((p) => (p ?? null) as StoryPoints | null),
   need: needSchema,
+  scope: z
+    .array(z.string())
+    .optional()
+    .catch(undefined)
+    .transform((paths) => {
+      const clean = (paths ?? []).map((p) => p.trim().replace(/^\.\//, "")).filter(Boolean).slice(0, MAX_SCOPE);
+      return clean.length > 0 ? clean : undefined;
+    }),
+  done: z
+    .string()
+    .optional()
+    .catch(undefined)
+    .transform((d) => d?.trim().slice(0, MAX_WHY) || undefined),
   outcome: outcomeSchema,
 });
 
@@ -68,8 +90,8 @@ export function checkFollowUps(raw: unknown): FollowUp[] {
     .map((item) => followUpSchema.safeParse(item))
     .flatMap((r) => {
       if (!r.success || !r.data.title) return [];
-      const { outcome, ...rest } = r.data;
-      return [outcome ? { ...rest, outcome } : rest];
+      const { outcome, scope, done, ...rest } = r.data;
+      return [{ ...rest, ...(scope ? { scope } : {}), ...(done ? { done } : {}), ...(outcome ? { outcome } : {}) }];
     })
     .slice(0, MAX_FOLLOW_UPS);
 }

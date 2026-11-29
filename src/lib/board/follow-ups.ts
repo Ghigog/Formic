@@ -100,9 +100,13 @@ export async function addFollowUpTicket(
       key,
       title: followUp.title,
       description: [followUp.why, `Found while working on ${source.key}.`].filter(Boolean).join("\n\n"),
-      acceptanceCriteria: [],
-      // Where the work was found; it widens on its own when it needs more.
-      fileScope: source.fileScope,
+      acceptanceCriteria: followUp.done ? [followUp.done] : [],
+      // The files the agent named for the work. Without them, where the work
+      // was found; it widens on its own when it needs more. The parent's
+      // scope alone once held none of a test fix's files but did hold the
+      // production code the test checked, so the only in-scope change was
+      // the wrong one.
+      fileScope: followUp.scope?.length ? followUp.scope : source.fileScope,
       storyPoints: followUp.points,
       workType: "tech_debt",
       position: positionBetween(positions.at(-1) ?? null, null),
@@ -188,8 +192,8 @@ export async function requestFix(projectId: string, source: TicketDetail, fix: B
       key,
       title: fix.bug.title,
       description: [fix.bug.story, `Failing assertion: ${fix.assertion.trim()}`, `Blocks ${source.key}: ${fix.check} fails. ${fix.cause}`].join("\n\n"),
-      acceptanceCriteria: [],
-      fileScope: fix.bug.scope,
+      acceptanceCriteria: [`${fix.check} passes on main, and ${source.key} is no longer blocked by it.`],
+      fileScope: fixScope(fix),
       storyPoints: null,
       workType: "bug",
       position: positionBetween(positions.at(-1) ?? null, null),
@@ -253,4 +257,16 @@ export async function openFixFor(projectId: string, fix: BlockedByFix, exceptId?
 
 function norm(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * A fix's files: what the Reviewer named, plus the file the failing assertion
+ * is in when the log gives its path. A test fix whose scope missed the test
+ * could only change the code under test to make it pass.
+ */
+export function fixScope(fix: BlockedByFix): string[] {
+  const at = /([\w@.-]+(?:\/[\w@.-]+)+\.\w+):\d+/.exec(fix.assertion)?.[1];
+  const scope = fix.bug.scope.map((p) => p.trim()).filter(Boolean);
+  if (at && !scope.some((p) => at === p || at.startsWith(`${p.replace(/\/$/, "")}/`))) scope.push(at);
+  return scope;
 }

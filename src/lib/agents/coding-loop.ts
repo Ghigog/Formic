@@ -465,8 +465,15 @@ const FOLLOW_UPS = {
         description:
           "\"needed\" when the ticket's acceptance criteria are not met without this work, or you found a real defect you are not sending back. \"nice\" for everything else.",
       },
+      scope: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The files or directories the work is in, as repository paths. For a failing test, include the test's own file. Empty when you cannot tell.",
+      },
+      done: { type: "string", description: "One sentence saying when the work is done, to be its ticket's acceptance criterion. Empty when you cannot tell." },
     },
-    required: ["title", "why", "points", "need"],
+    required: ["title", "why", "points", "need", "scope", "done"],
     additionalProperties: false,
   },
   description:
