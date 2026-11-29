@@ -8,6 +8,8 @@ import type { RubricFixFlag } from "@/lib/sentinels/rubric-fix";
 import type { FollowUp } from "./follow-ups";
 import type { Origin } from "./origin";
 import type { AgentQuestion } from "@/lib/domain/question";
+import type { Mockup } from "@/lib/domain/mockup";
+import type { MockupRequest } from "./prompts";
 
 /**
  * The agent boundary. Every pipeline is reachable through one of these, and
@@ -106,10 +108,10 @@ export interface AgentAttachment {
 export interface ProductAgent {
   draftPrd(
     ctx: AgentContext,
-    input: { epicId: string; rawRequest: string; attachments: AgentAttachment[] },
+    input: { epicId: string; rawRequest: string; attachments: AgentAttachment[]; mockupRequest?: MockupRequest },
   ): Promise<
     AgentOutcome<
-      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[] }
+      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[]; mockup?: Mockup }
       | { kind: "reroute"; reason: string; ticket: DraftTicket }
     >
   >;
@@ -165,9 +167,11 @@ export interface ArchitectAgent {
       request?: string;
       /** Attempts the person allows before it stalls; unset is the default. */
       maxAttempts?: number;
+      /** The person accepted a mockup offer: build it. */
+      mockupRequest?: MockupRequest;
     },
     /** With questions, the tickets are a draft and the Epic waits on the person's answer. */
-  ): Promise<AgentOutcome<DraftTicket[]> & { questions?: AgentQuestion[] }>;
+  ): Promise<AgentOutcome<DraftTicket[]> & { questions?: AgentQuestion[]; mockup?: Mockup }>;
   /** A To Do request: no PRD, just the raw text and one ticket to draft. */
   draftTicket(
     ctx: AgentContext,

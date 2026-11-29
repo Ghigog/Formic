@@ -52,6 +52,13 @@ export function mockupShown(reason: string | null | undefined): { attachmentId: 
   return m ? { attachmentId: m[1]!, fidelity: m[2] as "lo-fi" | "hi-fi" } : null;
 }
 
+/** The reason with its mockup offer replaced by the mockup shown for it: the offer is taken up, so it is never made again. */
+export function markMockupShown(reason: string, attachmentId: string, fidelity: "lo-fi" | "hi-fi"): string {
+  const kept = reason.split("\n").filter((l) => !MOCKUP_LINE.test(l));
+  while (kept.length > 0 && !kept[kept.length - 1]!.trim()) kept.pop();
+  return [...kept, `   Mockup: shown ${attachmentId} ${fidelity}`].join("\n");
+}
+
 /** The stalled card's reason for one agent's questions. */
 export function questionReason(asker: string, questions: readonly AgentQuestion[]): string {
   const asked = questions.slice(0, MAX_QUESTIONS).filter((q) => q.question.trim());
