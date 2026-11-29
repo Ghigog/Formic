@@ -9,8 +9,11 @@ import {
   QualityChart,
   Throughput,
   TimeInColumn,
+  TokensInColumn,
+  TokensPerDone,
 } from "./kpi-charts";
 import { cn } from "@/components/ui/cn";
+import { compact } from "@/components/ui/compact-number";
 import { KpiRecords } from "./kpi-records";
 import { CHANGES_AFTER_SPEC_LABEL } from "@/lib/kpi/labels";
 import { kpiHeadline } from "@/lib/kpi/headline";
@@ -168,9 +171,11 @@ function Kpis({ startAfterMs }: { startAfterMs: number }) {
             <KpiRecords records={data.records} settled={progress >= 1} />
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <TimeInColumn data={data.timeInColumn} />
+              <TokensInColumn data={data.tokensInColumn} />
               <QualityChart data={data.quality} />
               <Throughput data={data.throughput} />
               <CycleTime data={data.cycleTime} />
+              <TokensPerDone data={data.tokensPerDone} />
             </div>
           </>
         )}
@@ -252,6 +257,24 @@ const TILES: TileDef[] = [
       t.costPerPointCents === null ? null : t.costPerPointCents / 100,
     step: 2,
     diff: (d) => `$${d}`,
+    lowerIsBetter: true,
+  },
+  {
+    label: "Tokens used",
+    value: (t) => compact(t.tokensUsed),
+    figure: (t) => t.tokensUsed,
+    step: 0,
+    diff: (d) => compact(Number(d)),
+    lowerIsBetter: true,
+  },
+  {
+    label: "Tokens per point",
+    value: (t) =>
+      t.tokensPerPoint === null ? "–" : compact(Math.round(t.tokensPerPoint)),
+    figure: (t) =>
+      t.tokensPerPoint === null ? null : Math.round(t.tokensPerPoint),
+    step: 0,
+    diff: (d) => compact(Number(d)),
     lowerIsBetter: true,
   },
   {

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useColony } from "./colony";
 import { useSound } from "./store";
+import { compact } from "@/components/ui/compact-number";
+import { KPI_OPEN_TICKET_EVENT, type KpiOpenTicketDetail } from "./kpi-charts";
 import { days, prefersReducedMotion } from "./kpi-chart";
 import type { Records } from "@/lib/kpi/compute";
 
@@ -14,6 +16,7 @@ interface Seen {
   bestWeek?: number;
   longestRun?: number;
   fastestTicket?: number;
+  heaviestTicket?: number;
 }
 type Key = keyof Seen;
 
@@ -24,6 +27,8 @@ interface Badge {
   value: number;
   /** When the record was set, as an ISO date or time. */
   at: string;
+  /** The ticket whose card the badge opens. */
+  ticketId?: string;
 }
 
 function badges(r: Records): Badge[] {
@@ -56,6 +61,18 @@ function badges(r: Records): Badge[] {
       detail: `${t.ticket.key} · ${days(t.days)}`,
       value: t.days,
       at: t.doneAt,
+      ticketId: t.ticket.id,
+    });
+  }
+  if (r.heaviestTicket) {
+    const t = r.heaviestTicket;
+    out.push({
+      key: "heaviestTicket",
+      label: "Heaviest ticket",
+      detail: `${t.ticket.key} · ${compact(t.tokens)}`,
+      value: t.tokens,
+      at: t.doneAt,
+      ticketId: t.ticket.id,
     });
   }
   return out;
@@ -166,8 +183,27 @@ export function KpiRecords({
           }
           className="oct bg-clay inline-flex rotate-[-6deg] flex-col px-4 py-2 font-serif font-semibold text-white"
         >
-          <span className="text-[12px]">{b.label}</span>
-          <span className="text-[15px]">{b.detail}</span>
+          {b.ticketId ? (
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent<KpiOpenTicketDetail>(KPI_OPEN_TICKET_EVENT, {
+                    detail: { ticketId: b.ticketId! },
+                  }),
+                )
+              }
+              className="flex cursor-pointer flex-col text-left font-[inherit] font-semibold text-inherit max-md:min-h-11"
+            >
+              <span className="text-[12px]">{b.label}</span>
+              <span className="text-[15px]">{b.detail}</span>
+            </button>
+          ) : (
+            <>
+              <span className="text-[12px]">{b.label}</span>
+              <span className="text-[15px]">{b.detail}</span>
+            </>
+          )}
         </li>
       ))}
     </ul>
