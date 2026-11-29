@@ -9,7 +9,7 @@ import {
   type SandboxProvider,
   type SpawnOptions,
 } from "./types";
-import { env } from "@/lib/secrets/env";
+import { env, MissingCredentialError } from "@/lib/secrets/env";
 import { publish } from "@/lib/events/bus";
 
 /**
@@ -42,12 +42,27 @@ export function activeSandboxCount(): number {
   return live().size;
 }
 
+let spawnRetryDelayMs = 15_000;
+
+/** Test-only: how long a failed spawn waits before its one retry. */
+export function setSpawnRetryDelay(ms: number): void {
+  spawnRetryDelayMs = ms;
+}
+
 export async function spawnSandbox(
   projectId: string,
   options: SpawnOptions,
 ): Promise<SandboxHandle> {
   const provider = sandboxProvider();
-  const handle = await provider.spawn(options);
+  const handle = await provider.spawn(options).catch(async (e: unknown) => {
+    // A sandbox that would not start or clone is most often a passing
+    // hiccup (a busy provider, a slow network) and the card it stopped stayed
+    // stopped until a person moved it. One more go first; a missing key is
+    // not a hiccup and is not tried again.
+    if (e instanceof MissingCredentialError || options.signal?.aborted) throw e;
+    await new Promise((r) => setTimeout(r, spawnRetryDelayMs));
+    return provider.spawn(options);
+  });
 
   live().set(handle.id, handle);
   await announce(projectId, provider.name);

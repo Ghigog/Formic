@@ -87,6 +87,13 @@ describe("reportStall", () => {
     expect(await messages()).toHaveLength(2);
   });
 
+  it("posts nothing for a ticket waiting on another card, which carries on when that one merges", async () => {
+    const t = await seed();
+    await reportStall(PROJECT, stall(t.id, "blocked", "Waiting on EPIC-1-T2, then updates from main\nci / test fails and this change does not touch it."));
+    await reportStall(PROJECT, stall(t.id, "blocked", "Waiting on #726, then updates from main"));
+    expect(await messages()).toHaveLength(0);
+  });
+
   it("posts nothing for a usage-limit stop", async () => {
     const t = await seed();
     await reportStall(PROJECT, stall(t.id, "blocked", "Usage limit reached\nresets at noon"));

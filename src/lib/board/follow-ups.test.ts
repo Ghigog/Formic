@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { waitingOnReason } from "@/lib/domain/notice";
-import { addFollowUpTicket, answerFollowUp, nextTicketKey, recordFollowUps, requestFix, waitingOnFixReason } from "./follow-ups";
+import { addFollowUpTicket, answerFollowUp, nextTicketKey, recordFollowUps } from "./follow-ups";
 import { repository } from "@/lib/db";
 import type { FollowUp } from "@/lib/agents/follow-ups";
 
@@ -197,31 +196,24 @@ describe("addFollowUpTicket", () => {
     expect(card.position).toBeGreaterThanOrEqual(Math.max(...todo));
   });
 
+  it("scopes the new ticket to the files the agent named, with its done-when as the criterion", async () => {
+    // A test fix that took its parent's scope held the production scorer and
+    // not the test, so the only in-scope change was the wrong one.
+    const { ticket } = await seed();
+    const card = await addFollowUpTicket(PROJECT, (await repository().ticketDetail(ticket.id))!, {
+      ...followUp,
+      scope: ["src/lib/board/busy-board.test.ts"],
+      done: "The Lv 3 burst test passes in any order.",
+    });
+    const added = (await repository().ticketDetail(card.id))!;
+    expect(added.fileScope).toEqual(["src/lib/board/busy-board.test.ts"]);
+    expect(added.acceptanceCriteria).toEqual(["The Lv 3 burst test passes in any order."]);
+  });
+
   it("keeps a source on a real Epic on that Epic", async () => {
     const { epic, ticket } = await seed();
     const card = await addFollowUpTicket(PROJECT, (await repository().ticketDetail(ticket.id))!, followUp);
     expect(card.key).toBe(`${epic.key}-T2`);
     expect(card.epicId).toBe(epic.id);
-  });
-});
-
-describe("a fix raised from red CI", () => {
-  const fix = {
-    cause: "The nudge is set a moment after the count.",
-    check: "OverlayServiceTest.handleCounts",
-    assertion: "expect(handle.deadlineNudge).toBe(true) (OverlayServiceTest.kt:88)",
-    bug: { title: "Wait for the nudge", story: "The test races the nudge.", scope: ["OverlayServiceTest.kt"] },
-  };
-
-  it("quotes the failing assertion in the bug and in the reason the ticket waits", async () => {
-    const { ticket } = await seed();
-    const detail = (await repository().ticketDetail(ticket.id))!;
-    const card = await requestFix(PROJECT, detail, fix);
-    const bug = (await repository().ticketDetail(card.id))!;
-    expect(bug.description).toContain("Failing assertion: expect(handle.deadlineNudge).toBe(true) (OverlayServiceTest.kt:88)");
-    const reason = waitingOnFixReason(fix, card.key);
-    expect(reason.split("\n")[0]).toBe(waitingOnReason(card.key));
-    expect(reason.split("\n")[1]).toContain(fix.cause);
-    expect(reason.split("\n")[2]).toBe(`Failing assertion: ${fix.assertion}`);
   });
 });

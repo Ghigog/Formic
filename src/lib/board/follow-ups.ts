@@ -7,11 +7,6 @@ import type { BoardCard } from "@/lib/domain/entities";
 import { mergeFollowUps, type FollowUp } from "@/lib/agents/follow-ups";
 import { publish } from "@/lib/events/bus";
 import { positionBetween } from "@/lib/ordering";
-import { boardPorts } from "@/lib/board/ports";
-import { waitingOnReason } from "@/lib/domain/notice";
-import { columnOf } from "@/lib/domain/status";
-import { postPmMessage } from "@/lib/assistant/pm-messages";
-import type { BlockedByFix } from "@/lib/agents/ports";
 
 /**
  * What agents propose as tickets of their own (FOLLOW_UP_RULE), kept on the
@@ -100,9 +95,13 @@ export async function addFollowUpTicket(
       key,
       title: followUp.title,
       description: [followUp.why, `Found while working on ${source.key}.`].filter(Boolean).join("\n\n"),
-      acceptanceCriteria: [],
-      // Where the work was found; it widens on its own when it needs more.
-      fileScope: source.fileScope,
+      acceptanceCriteria: followUp.done ? [followUp.done] : [],
+      // The files the agent named for the work. Without them, where the work
+      // was found; it widens on its own when it needs more. The parent's
+      // scope alone once held none of a test fix's files but did hold the
+      // production code the test checked, so the only in-scope change was
+      // the wrong one.
+      fileScope: followUp.scope?.length ? followUp.scope : source.fileScope,
       storyPoints: followUp.points,
       workType: "tech_debt",
       position: positionBetween(positions.at(-1) ?? null, null),
@@ -150,66 +149,4 @@ export async function answerFollowUp(
   const created = await addFollowUpTicket(projectId, ticket, followUp);
   await repo.updateTicket(ticketId, { followUps: rest });
   return { ok: true, message: `Added ${created.key}.` };
-}
-
-/** The reason a ticket shows while it waits on the fix it asked for. */
-export function waitingOnFixReason(fix: BlockedByFix, key: string): string {
-  return `${waitingOnReason(key)}\n${fix.check} fails and this change does not touch it. ${fix.cause.trim()}\nFailing assertion: ${fix.assertion.trim()}`;
-}
-
-/**
- * The Reviewer found red CI that is not this ticket's. The bug that fixes it
- * joins the ticket's Epic and the ticket depends on it. A Queen on the Epic
- * starts it at once; without one the PM tells the person it needs to go and
- * asks only for their confirmation.
- */
-export async function requestFix(projectId: string, source: TicketDetail, fix: BlockedByFix): Promise<BoardCard> {
-  const repo = repository();
-  const epic = await repo.cardById(source.epicId);
-  const realEpic = epic && !epic.standalone ? epic : null;
-  const siblings = await repo.ticketsForEpic(source.epicId);
-  const key = realEpic ? nextTicketKey(realEpic.key, siblings.map((t) => t.key)) : `T-${await repo.nextStandaloneTicketNumber(projectId)}`;
-  const positions = await repo.columnPositions(projectId, "todo");
-  const [created] = await repo.createTickets([
-    {
-      epicId: source.epicId,
-      key,
-      title: fix.bug.title,
-      description: [fix.bug.story, `Failing assertion: ${fix.assertion.trim()}`, `Blocks ${source.key}: ${fix.check} fails. ${fix.cause}`].join("\n\n"),
-      acceptanceCriteria: [],
-      fileScope: fix.bug.scope,
-      storyPoints: null,
-      workType: "bug",
-      position: positionBetween(positions.at(-1) ?? null, null),
-      dependsOnKeys: [],
-    },
-  ]);
-  const card = created!;
-  await repo.addDependencies([{ ticketId: source.id, dependsOnTicketId: card.id }]);
-  await publish(projectId, { type: "card.created", cardId: card.id, kind: "ticket", epicId: source.epicId });
-
-  const queened = (await repo.listQueens(projectId)).some((q) => q.cardId === source.epicId);
-  if (queened) {
-    await boardPorts().service.applyTransition(projectId, {
-      cardId: card.id,
-      kind: "ticket",
-      from: columnOf(card),
-      to: "in_progress",
-      position: card.position,
-      actor: "system",
-    });
-  } else {
-    await postPmMessage(projectId, {
-      content: `${source.key} is blocked: ${fix.check} fails and its change does not touch it. ${fix.cause}\n\nThe fix needs to go first: added ${card.key}: ${fix.bug.title}. Start it?`,
-      cards: [{ id: card.id, key: card.key, title: card.title }],
-      proposals: [
-        {
-          summary: `Start ${card.key}: ${fix.bug.title}`,
-          action: { type: "move_card", key: card.key, to: "in_progress" },
-          state: "proposed",
-        },
-      ],
-    });
-  }
-  return card;
 }

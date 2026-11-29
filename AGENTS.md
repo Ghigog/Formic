@@ -48,6 +48,10 @@ work lands.
 
 ## The board decides what it can
 
+The goal: the board takes tickets through and fixes them as quickly and
+reliably as possible. A step that waits on the person must be one only the
+person can take.
+
 Formic's own agents write most of this codebase, one narrow ticket at a
 time. Each ticket's cautious default ("ask the person", "propose it in the
 PM chat", "mark the whole key") looked reasonable alone; together they
@@ -75,3 +79,8 @@ every change, by a person or an agent:
   runs overlapping tickets, a merge and a misread limit together and checks
   nothing lands on the person. A change to the queue, scope, review, limits
   or PM proposals extends it.
+- **Never weaken that test to get green.** No assertion in
+  `busy-board.test.ts` is removed or loosened to make a change pass. When it
+  fails, either the change broke the board or the test's setup depends on
+  something it should not (test order, the demo board); fix that. A comment
+  there that states a number is one you worked out from the code.

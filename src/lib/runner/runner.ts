@@ -40,7 +40,9 @@ import {
   FOLLOW_UP_RULE,
   RUBRIC_FIX_RULE,
   PRODUCT_BRIEF,
+  REVIEWER_BLOCKED_RULE,
   REVIEWER_BRIEF,
+  SHARED_CODE_RULE,
   REVIEWER_AUDIT_RULE,
   REVIEWER_PROOF_RULE,
   REVIEWER_FOLLOW_UP_RULE,
@@ -167,8 +169,9 @@ const MAX_REPORT = 20_000;
 const cliRules = (mode: CodeMode) => `Rules that are enforced, not advisory:
 - ${PLAN_FIRST_RULE}
 - ${CHECKPOINT_RULE}
-- ${mode === "implement" ? `${CODER_DESIGN_RULE}\n- ${CODER_SCOPE_RULE}\n- ${FOLLOW_UP_RULE}` : `${REVIEWER_SCOPE_RULE}\n- ${REVIEWER_FOLLOW_UP_RULE}`} Put follow-ups in the summary as a "Follow-ups:" section, one "- [needed] Title (N pt): what and why" or "- [nice to have] Title (N pt): what and why" per line, before the plan.\n- ${RUBRIC_FIX_RULE} Put them in the summary as a "Rubric fixes:" section, one "- Collum 5b: what is wrong -> the change you suggest" per line.${mode === "implement" ? "" : `\n- ${REVIEWER_PROOF_RULE}\n- ${REVIEWER_AUDIT_RULE}`}
+- ${mode === "implement" ? `${CODER_DESIGN_RULE}\n- ${CODER_SCOPE_RULE}\n- ${FOLLOW_UP_RULE}` : `${REVIEWER_SCOPE_RULE}\n- ${REVIEWER_FOLLOW_UP_RULE}`} Put follow-ups in the summary as a "Follow-ups:" section, one "- [needed] Title (N pt): what and why" or "- [nice to have] Title (N pt): what and why" per line, before the plan.\n- ${RUBRIC_FIX_RULE} Put them in the summary as a "Rubric fixes:" section, one "- Collum 5b: what is wrong -> the change you suggest" per line.${mode === "implement" ? "" : `\n- ${REVIEWER_PROOF_RULE}\n- ${REVIEWER_AUDIT_RULE}\n- ${REVIEWER_BLOCKED_RULE}`}
 - Match the surrounding code. Read neighbouring files before you write.
+- ${SHARED_CODE_RULE}
 - ${CHECKS_RULE}
 - ${DISPLAY_RULE}
 - ${VERIFY_RULE}
@@ -2006,6 +2009,24 @@ async function takeCliRun(projectId: string, result: RunnerResult): Promise<void
       await cleanUp();
       await askForScope(projectId, ticket, violations, { kept: keep });
       return;
+    }
+    // A review's fix is held to the same rule as the Coder's work, and as a
+    // review run in a sandbox (review/pipeline.ts): files nothing running is
+    // using join the scope; files a running ticket holds mean nothing is
+    // pushed, and the review runs again with them once they are free. It
+    // used to stop the card ("Out of scope … Nothing was pushed") for a need
+    // the same ticket's Coder had been allowed.
+    // A merge resolution is still refused for files neither side brought:
+    // a resolution has no business there, whoever holds them.
+    if (violations.length > 0 && result.mode === "fix" && !merged) {
+      if (await widenScope(projectId, ticket, violations)) {
+        violations = [];
+      } else {
+        await cleanUp();
+        const { waitForFiles } = await import("@/lib/review/pipeline");
+        await waitForFiles(projectId, ticket, violations);
+        return;
+      }
     }
     if (violations.length > 0) {
       await stop(

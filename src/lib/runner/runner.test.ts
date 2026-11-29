@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DISPLAY_RULE } from "@/lib/agents/prompts";
+import { DISPLAY_RULE, REVIEWER_BLOCKED_RULE, SHARED_CODE_RULE } from "@/lib/agents/prompts";
 
 import {
   STOPPED_BY_PERSON,
@@ -1338,6 +1338,38 @@ describe("a CLI agent resolving a conflict", () => {
     expect(MockVcsClient.runner().recordedMerges.size).toBe(0);
   });
 
+  it("takes a review fix's files outside the scope in when nothing running uses them, as for the Coder", async () => {
+    const { ticket, job } = await conflicted();
+    MockVcsClient.stage(`${STAGING_PREFIX}${job}`, ["src/lib/feature/a.ts", "e2e/feature.spec.ts"], "T-1: fix the test too");
+
+    await completeCliRun(PROJECT, { job, mode: "fix", conclusion: "success", url: null });
+
+    const after = (await repository().ticketDetail(ticket.id))!;
+    expect(after.status).not.toBe("blocked");
+    expect(after.blockedReason ?? "").not.toContain("Out of scope");
+    expect(after.fileScope).toContain("e2e/feature.spec.ts");
+  });
+
+  it("holds a review fix whose files a running ticket uses, and asks for them, rather than stop the card", async () => {
+    const { ticket, job } = await conflicted();
+    const repo = repository();
+    const [other] = await repo.createTickets([
+      { epicId: ticket.epicId, key: "T-9", title: "Other", description: "d", acceptanceCriteria: ["c"], fileScope: ["e2e/feature.spec.ts"], size: "M", position: 9, dependsOnKeys: [] },
+    ]);
+    await repo.updateTicket(other!.id, { status: "running" });
+    const before = MockVcsClient.runner().branches.get("formic/t-1-abc");
+    MockVcsClient.stage(`${STAGING_PREFIX}${job}`, ["src/lib/feature/a.ts", "e2e/feature.spec.ts"], "T-1: fix the test too");
+
+    await completeCliRun(PROJECT, { job, mode: "fix", conclusion: "success", url: null });
+
+    const after = (await repo.ticketDetail(ticket.id))!;
+    expect(after.status).toBe("queued");
+    expect(after.scopeRequest).toEqual(["e2e/feature.spec.ts"]);
+    expect(after.blockedReason ?? "").not.toContain("Out of scope");
+    // Nothing was pushed to the pull request's branch.
+    expect(MockVcsClient.runner().branches.get("formic/t-1-abc")).toBe(before);
+  });
+
   it("reads which commit a run merged in from its trailer", () => {
     const sha = "a".repeat(40);
     expect(mergedFrom([`T-1: x\n\nbody\n\nFormic-Merged: ${sha}\n`])).toBe(sha);
@@ -1450,6 +1482,9 @@ describe("a CLI agent fixing red CI", () => {
       maxAttempts: 3,
     });
     expect(prompt).toContain(DISPLAY_RULE);
+    // The same rules as an agent run on the server.
+    expect(prompt).toContain(SHARED_CODE_RULE);
+    expect(prompt).toContain(REVIEWER_BLOCKED_RULE);
     expect(prompt).toContain("- Seed the test (1 pt): waiting for the person");
     expect(prompt).toContain("- Old idea (2 pt): dismissed");
 

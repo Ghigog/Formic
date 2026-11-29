@@ -4,7 +4,9 @@ import {
   ALREADY_DONE_RULE,
   DESIGN_RULE,
   PRODUCT_BRIEF,
+  REVIEWER_BLOCKED_RULE,
   REVIEWER_BRIEF,
+  SHARED_CODE_RULE,
   ENGINEERING_PRACTICES,
   FOLLOW_UP_RULE,
   RUBRIC_FIX_RULE,
@@ -298,6 +300,25 @@ describe("craft", () => {
     expect(REVIEWER_BRIEF).not.toContain("not to polish");
     expect(REVIEWER_BRIEF).toContain("Intent.");
     expect(REVIEWER_BRIEF).toContain("Feel, for anything a person sees or touches");
+  });
+
+  it("has the Reviewer send back a loosened assertion, and match tests to shared code rather than meet it halfway", () => {
+    // EPIC-293: a spawned fix edited the interaction test with a comment whose
+    // numbers were wrong, and a Reviewer spent four goes on tests that said
+    // "2.0k" while the shared formatter says "2k".
+    expect(REVIEWER_BRIEF).toContain("An existing assertion removed or loosened");
+    expect(REVIEWER_BRIEF).toContain("the shared code is the reference");
+    expect(REVIEWER_BRIEF).toContain("Never edit both sides");
+  });
+
+  it("has the Reviewer fix red CI in the pull request, whoever caused it, rather than raise a ticket", () => {
+    expect(REVIEWER_BLOCKED_RULE).toContain("is yours to fix here, whoever's it is");
+    expect(REVIEWER_BLOCKED_RULE).not.toContain("blocked_by_fix");
+    expect(withCodingRules("x", "reviewer")).toContain(REVIEWER_BLOCKED_RULE);
+  });
+
+  it("has every coding agent check what shared code does before a test asserts it", () => {
+    for (const role of ["coder", "reviewer"] as const) expect(withCodingRules("x", role)).toContain(SHARED_CODE_RULE);
   });
 
   it("quotes the person's own words above the ticket, so they win over it", () => {
