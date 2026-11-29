@@ -73,6 +73,12 @@ async function until(predicate: () => Promise<boolean>, what: string, timeoutMs 
 let vcs: MockVcsClient;
 
 beforeEach(() => {
+  // The first repository() call in a process loads the demo board, with two
+  // tickets already running. Make that call here, then drop the store, so
+  // every test starts on the same empty board whichever runs first. CI
+  // shuffles the order: the Lv 3 burst test, run first, found two of its
+  // three slots taken.
+  repository();
   (globalThis as { __formicMemoryStore?: unknown }).__formicMemoryStore = undefined;
   MockVcsClient.reset();
   resetMergeLanes();
