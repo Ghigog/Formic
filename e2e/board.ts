@@ -255,19 +255,26 @@ export async function moveViaApi(
   const kind = cards.find((c) => c.id === cardId)?.kind ?? "ticket";
 
   for (let i = 1; i < path.length; i++) {
-    const response = await page.request.post("/api/transitions", {
-      data: {
-        cardId,
-        kind,
-        from: DROPPABLE_ID[path[i - 1]!],
-        to: DROPPABLE_ID[path[i]!],
-        position: 0,
-        actor: "user",
-      },
-    });
-    if (!response.ok()) {
+    // The page moves a card before the server has stored it, so on a slower
+    // store a restore can arrive first and be refused as stale: retry those.
+    let response;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      response = await page.request.post("/api/transitions", {
+        data: {
+          cardId,
+          kind,
+          from: DROPPABLE_ID[path[i - 1]!],
+          to: DROPPABLE_ID[path[i]!],
+          position: 0,
+          actor: "user",
+        },
+      });
+      if (response.status() !== 409) break;
+      await page.waitForTimeout(250);
+    }
+    if (!response!.ok()) {
       throw new Error(
-        `Could not move ${cardId} ${path[i - 1]} to ${path[i]}: ${await response.text()}`,
+        `Could not move ${cardId} ${path[i - 1]} to ${path[i]} (${response!.status()}): ${await response!.text()}`,
       );
     }
   }

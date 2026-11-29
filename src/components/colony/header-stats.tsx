@@ -66,7 +66,7 @@ const HEAT_TIER = (n: number) =>
   n <= 0
     ? null
     : n <= 2
-      ? { bg: "var(--epic-chip)", ink: "var(--terracotta-deep)" }
+      ? { bg: "var(--epic-chip)", ink: "var(--epic-chip-text)" }
       : n <= 4
         ? { bg: "var(--clay-chip)", ink: "var(--clay-chip-text)" }
         : { bg: "var(--crimson-chip)", ink: "var(--crimson-chip-text)" };

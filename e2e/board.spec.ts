@@ -30,7 +30,8 @@ test("renders the five columns and the ambient drawer", async ({ page }) => {
   for (const name of COLUMNS) {
     await expect(column(page, name)).toBeVisible();
   }
-  await expect(page.getByText(/agents? active in|Colony idle/)).toBeVisible();
+  // The drawer has a desktop and a mobile line; an idle board shows both texts.
+  await expect(page.getByText(/agents? active in|Colony idle/).locator("visible=true")).toBeVisible();
 });
 
 test("a drag moves the card and fires exactly one transition", async ({ page }) => {
@@ -193,7 +194,7 @@ test("a ticket dragged out of its epic stays out, in To Do", async ({ page }) =>
   const standalone = dropzone(page, "To Do").locator(
     `> li[data-rfd-draggable-id="${id}"]`,
   );
-  await expect(standalone, "PROT-07 should start inside EPIC-03").toHaveCount(0);
+  await expect(standalone, "PROT-07 should start inside EPIC-3").toHaveCount(0);
 
   try {
     await dragCardToBottom(page, id, "To Do");

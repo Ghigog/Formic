@@ -1,6 +1,7 @@
 /**
  * The app servers the board specs run against, one per worker. Each has its
- * own in-memory store, so a worker's cards are its own. The accounts server
+ * own store (a Postgres database in CI, memory otherwise), so a worker's
+ * cards are its own. The accounts server
  * takes the next port (playwright.config.ts).
  *
  * One server, one worker. Two (#1630) shared CI's two CPUs between two

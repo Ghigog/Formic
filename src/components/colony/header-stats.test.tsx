@@ -310,7 +310,7 @@ describe("Points panel and heat indicator", () => {
 
   it("is in the mobile bar too", () => {
     renderHeader(<ColonyMobileStats />, justMerged(1));
-    expect(panel()).toHaveStyle({ color: "var(--terracotta-deep)" });
+    expect(panel()).toHaveStyle({ color: "var(--epic-chip-text)" });
     expect(panel().querySelector('[data-colony="heat"]')).toHaveTextContent(
       "×1.5",
     );
