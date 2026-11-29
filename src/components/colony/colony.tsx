@@ -737,7 +737,7 @@ export function ColonyProvider({
       const [x, y, r] = centerOf(e);
       sfx("reveal");
       fx.ring(x, y, "var(--terracotta-deep)", 70, 0.5);
-      fx.pop(x, r.top, "READY", `${card.key} ready to move`, "var(--terracotta-deep)", 15);
+      fx.pop(x, r.top, "READY", `${card.key} updated`, "var(--terracotta-deep)", 15);
     }
     function ciPassed(card: BoardCard) {
       const e = el(card);

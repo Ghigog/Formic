@@ -182,7 +182,9 @@ export function BoardShell({
   const runner = useRunnerSetup(subscribe);
   const [dialog, setDialog] = useState<{ column: CaptureColumn } | null>(null);
   const [openEpicId, setOpenEpicId] = useState<string | null>(null);
+  // The open Epic's state on the board: when it changes, the drawer looks again.
   const openEpic = cards.find((c) => c.id === openEpicId);
+  const listedAs = openEpic ? `${openEpic.status}|${openEpic.blockedReason ?? ""}|${openEpic.workingSince ?? ""}` : undefined;
   const [openTicketId, setOpenTicketId] = useState<string | null>(null);
   // A ticket chosen from a KPI chart's list (the Timeline has already closed).
   useEffect(() => {
@@ -395,7 +397,7 @@ export function BoardShell({
           setOpenTicketId(ticketId);
         }}
         streamingPrd={openEpicId ? prdStreams[openEpicId] : undefined}
-        stateKey={openEpic && `${openEpic.status}|${openEpic.blockedReason}|${openEpic.workingSince}`}
+        listedAs={listedAs}
         onChanged={() => void refetch().catch(() => {})}
       />
 
