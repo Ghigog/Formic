@@ -30,6 +30,9 @@ vi.mock("@e2b/code-interpreter", () => ({
 const { E2BSandboxProvider } = await import("./e2b");
 
 const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
+const ROOT = "/home/user/repo";
+/** The VM's answers: where the clone is, and success for everything else. */
+const vm: Run = async (cmd) => (cmd === "cd repo && pwd" ? ok(`${ROOT}\n`) : ok());
 
 function spawn(extra: Partial<Parameters<InstanceType<typeof E2BSandboxProvider>["spawn"]>[0]> = {}) {
   return new E2BSandboxProvider().spawn({
@@ -42,7 +45,7 @@ function spawn(extra: Partial<Parameters<InstanceType<typeof E2BSandboxProvider>
 }
 
 beforeEach(() => {
-  sdk.run.mockReset().mockResolvedValue(ok());
+  sdk.run.mockReset().mockImplementation(vm);
   sdk.kill.mockClear();
   sdk.killById.mockClear();
   sdk.create.mockReset().mockImplementation(async () => ({
@@ -63,12 +66,37 @@ describe("E2BSandboxProvider", () => {
     expect(sdk.create).toHaveBeenCalledWith({ apiKey: "e2b_key", timeoutMs: 60_000 });
     expect(sdk.run.mock.calls.map(([cmd]) => cmd)).toEqual([
       "git clone --depth 50 --branch 'main' 'https://example.test/acme/app.git' repo",
-      "cd repo && git checkout -b 'formic/t-1'",
+      "cd repo && pwd",
+      "git checkout -b 'formic/t-1'",
     ]);
+    // The branch is made in the clone, not the home directory above it.
+    expect(sdk.run.mock.calls[2]![1].cwd).toBe(ROOT);
     expect(handle.id).toBe("sbx-1");
     expect(handle.state()).toBe("ready");
-    expect(await handle.readFile("repo/a.ts")).toBe("contents of repo/a.ts");
+    expect(await handle.readFile("a.ts")).toBe(`contents of ${ROOT}/a.ts`);
     await handle.dispose();
+  });
+
+  it("runs every command in the clone, as the local provider does, so git finds the repository", async () => {
+    const handle = await spawn();
+    sdk.run.mockClear();
+
+    await handle.exec("git fetch origin 'main'");
+    await handle.exec("npm test", { cwd: "packages/app" });
+    await handle.exec("ls", { cwd: "/tmp" });
+
+    expect(sdk.run.mock.calls.map(([, opts]) => opts.cwd)).toEqual([ROOT, `${ROOT}/packages/app`, "/tmp"]);
+    expect(await handle.readFile("src/a.ts")).toBe(`contents of ${ROOT}/src/a.ts`);
+    await handle.dispose();
+  });
+
+  it("kills the VM when the clone cannot be found after cloning", async () => {
+    sdk.run.mockImplementation(async (cmd) =>
+      cmd === "cd repo && pwd" ? { exitCode: 1, stdout: "", stderr: "no such directory" } : ok(),
+    );
+
+    await expect(spawn()).rejects.toThrow("Could not find the clone: no such directory");
+    expect(sdk.kill).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to start without an E2B key", async () => {
@@ -90,7 +118,10 @@ describe("E2BSandboxProvider", () => {
   });
 
   it("kills the VM when the branch cannot be made", async () => {
-    sdk.run.mockResolvedValueOnce(ok()).mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "bad name" });
+    sdk.run
+      .mockResolvedValueOnce(ok())
+      .mockResolvedValueOnce(ok(`${ROOT}\n`))
+      .mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "bad name" });
 
     await expect(spawn({ branchName: "x" })).rejects.toThrow("Could not create branch: bad name");
     expect(sdk.kill).toHaveBeenCalledTimes(1);
@@ -107,7 +138,7 @@ describe("E2BSandboxProvider", () => {
     });
     const lines: string[] = [];
 
-    const result = await handle.exec("npm test", { onStdout: (l) => lines.push(l), cwd: "repo" });
+    const result = await handle.exec("npm test", { onStdout: (l) => lines.push(l) });
 
     expect(lines).toEqual(["one", "two [redacted]"]);
     expect(onLog).toHaveBeenCalledWith("stderr", "warn");
