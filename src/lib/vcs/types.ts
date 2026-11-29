@@ -260,6 +260,8 @@ export interface VcsClient {
    * numbers it closed.
    */
   closeSupersededPulls(prefix: string, keepBranch: string, reason: string): Promise<number[]>;
+  /** Closes one pull request without merging it, with `reason` as its last comment. Its branch is kept. */
+  closePullRequest(number: number, reason: string): Promise<void>;
   dispatchWorkflow(file: string, ref: string, inputs: Record<string, string>): Promise<void>;
   /**
    * A recent dispatched run of a workflow, found by its title. For when the

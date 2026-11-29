@@ -1747,6 +1747,50 @@ const NO_USAGE = { model: "none", tokensIn: 0, tokensOut: 0, costCents: 0 };
  * that keeps coming back, waits for a person. It counts against the same
  * ceiling as reviews.
  */
+/** The note that marks a ticket already rebuilt once, so a second conflict stops instead of looping. */
+const REBUILT_NOTE = "Rebuilt on the current code after a conflict the review could not resolve.";
+
+/**
+ * A conflict the review could not resolve in all its goes: the base moved a
+ * long way under the ticket. A person told to "close the pull request and
+ * redo it on the current code" hands that straight back to an agent, so the
+ * board does it: the pull request is closed with the reason, its branch kept
+ * for reference, and the Coder Agent builds the same change again from the
+ * current base, briefed with where the old one is. Once only: a rebuild that
+ * conflicts as badly means two tickets want different things, a product
+ * decision, and the card stops then. Not for a ticket other pull requests are
+ * stacked on, whose base would vanish.
+ */
+async function rebuildOnBase(projectId: string, ticket: TicketDetail, pull: PullRequestDetail, maxReviews: number): Promise<boolean> {
+  if (!ticket.branchName) return false;
+  if ((await noteTexts(projectId, ticket.id)).some((n) => n.includes(REBUILT_NOTE))) return false;
+  const repo = repository();
+  const stackedOn = (await repo.boardCards(projectId)).some(
+    (c) => c.kind === "ticket" && c.dependsOn.includes(ticket.id) && c.prNumber !== null && c.status !== "merged",
+  );
+  if (stackedOn) return false;
+  const project = await projectFor(projectId);
+  const client = vcs(project.repoFullName, (await credentialsForProject(project)).repoToken);
+  const closed = await client
+    .closePullRequest(
+      pull.number,
+      `Closed without merging: this conflicts with \`${pull.baseBranch}\` in a way the review could not resolve in ${maxReviews} goes. ` +
+        `${ticket.key} is being rebuilt on the current code in a new pull request; the branch \`${ticket.branchName}\` is kept for reference.`,
+    )
+    .then(() => true, () => false);
+  if (!closed) return false;
+  await addNote(
+    projectId,
+    ticket.id,
+    `${REBUILT_NOTE} The previous attempt is pull request #${pull.number}, on the branch ${ticket.branchName}: fetch it and read its diff ` +
+      `against ${pull.baseBranch} (git fetch origin ${ticket.branchName} && git diff origin/${pull.baseBranch}...FETCH_HEAD), then make the same ` +
+      `change on the current code. Do not merge or copy that branch: ${pull.baseBranch} has moved under it, and what changed there may be why.`,
+  );
+  await repo.updateTicket(ticket.id, { attempts: 0, reviewedSha: null, reviewedHead: null, stackedOn: null });
+  await sendBack(projectId, ticket, `${ticket.key} conflicted with ${pull.baseBranch} beyond what the review could resolve, so it is rebuilt on the current code.`);
+  return true;
+}
+
 async function resolveConflicts(
   projectId: string,
   ticket: TicketDetail,
@@ -1764,6 +1808,19 @@ async function resolveConflicts(
   const project = await projectFor(projectId);
   const maxReviews = await attemptsFor(project.ownerId, "review");
   if (attempt > maxReviews) {
+    if (await rebuildOnBase(projectId, ticket, pull, maxReviews)) return;
+    const rebuilt = (await noteTexts(projectId, ticket.id)).some((n) => n.includes(REBUILT_NOTE));
+    if (rebuilt) {
+      // Rebuilt on the current code and in conflict again: the two changes
+      // likely want different things, which is the person's to decide.
+      return stallTicket(
+        projectId,
+        ticket,
+        `${ticket.key}'s pull request #${pull.number} conflicts with ${pull.baseBranch} again, after the review's ${maxReviews} goes and a rebuild on the current code: ` +
+          `it and what changed on ${pull.baseBranch} may want different things. Say in ${ticket.key}'s chat which should win, and it is redone that way.`,
+        { blocked: true, stalledIn: "in_review" },
+      );
+    }
     return stall(`The Reviewer Agent has already had ${maxReviews} goes at this pull request.`);
   }
   const branch = ticket.branchName;

@@ -310,6 +310,70 @@ describe("a busy board", () => {
     coder.release();
   });
 
+  it("builds a ticket on an open pull request changing its files, rather than beside it, and carries both through without a conflict", async () => {
+    // A ticket in review holds no reservation, so another could start on the
+    // same files from main and meet a conflict when the first merged. It
+    // builds on the first instead, and moves onto main once that one lands.
+    const repo = repository();
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const base = { epicId: epic.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };
+    const [first, second] = await repo.createTickets([
+      { ...base, key: "T-1", title: "Tiles", fileScope: ["src/lib/kpi"], position: 1 },
+      { ...base, key: "T-2", title: "Charts", fileScope: ["src/lib/kpi"], position: 2 },
+    ]);
+    setCheckoutFactory(async (request) => {
+      const raw = new MemoryWorkspace();
+      return { workspace: scopedWorkspace(raw, request.ticket.fileScope), raw, sandboxId: null, async dispose() {} };
+    });
+    setAgents({ coder: new OverlappingCoder(), reviewer: new ApprovingReviewer() } as never);
+
+    await repo.updateTicket(first!.id, { status: "running" });
+    await runCoderAgent(PROJECT, first!.id);
+    const one = (await repo.ticketDetail(first!.id))!;
+    expect(one.prNumber).not.toBeNull();
+    MockVcsClient.stage(one.branchName!, ["src/lib/kpi/tiles.ts"], "T-1: tiles");
+    await repo.updateTicket(first!.id, { status: "review" });
+
+    await repo.updateTicket(second!.id, { status: "running" });
+    await runCoderAgent(PROJECT, second!.id);
+    // It built on T-1, and said so; T-1 then merged and it moved onto main.
+    expect((await repo.cardById(second!.id))!.dependsOn).toEqual([first!.id]);
+    const chat = (await repo.cardChatMessages(second!.id)).messages.map((m) => m.content).join("\n");
+    expect(chat).toContain("builds on it rather than beside it");
+    if ((await repo.ticketDetail(first!.id))!.status !== "merged") await markMergedExternally(PROJECT, one.prNumber!);
+    await until(async () => (await repo.ticketDetail(second!.id))!.stackedOn === null, "T-2 moved onto main");
+    expect((await vcs.pullRequest((await repo.ticketDetail(second!.id))!.prNumber!)).baseBranch).not.toBe(one.branchName);
+
+    const cards = await repo.boardCards(PROJECT);
+    expect(cards.filter((c) => c.epicId === epic.id && c.status === "blocked")).toEqual([]);
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+  });
+
+  it("rebuilds a ticket on the current code when its conflict outlasts the review, without asking the person", async () => {
+    const repo = repository();
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const [ticket] = await repo.createTickets([
+      { epicId: epic.id, key: "T-1", title: "One", description: "d", acceptanceCriteria: ["c"], fileScope: ["src/lib/one"], size: "M", position: 1, dependsOnKeys: [] },
+    ]);
+    const pull = await vcs.openPullRequest({ headBranch: "t-1", baseBranch: "main", title: "T-1", body: "" });
+    MockVcsClient.setPull(pull.number, { mergeable: false });
+    await repo.updateTicket(ticket!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "t-1", attempts: 99 });
+    setCheckoutFactory(async (request) => {
+      const raw = new MemoryWorkspace();
+      return { workspace: scopedWorkspace(raw, request.ticket.fileScope), raw, sandboxId: null, async dispose() {} };
+    });
+    const coder = new GatedCoder();
+    setAgents({ coder, reviewer: new ApprovingReviewer() } as never);
+
+    await reviewPullRequest(PROJECT, pull.number, pull.headSha);
+    await until(async () => coder.started.includes("T-1"), "the rebuild to start");
+
+    expect((await vcs.pullRequest(pull.number)).state).toBe("closed");
+    expect((await repo.ticketDetail(ticket!.id))!.status).not.toBe("blocked");
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+    coder.release();
+  });
+
   it("drafts requests added during a usage limit once it lifts, and tells the person nothing", async () => {
     setAgents({
       product: new MockProductAgent(),

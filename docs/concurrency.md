@@ -39,7 +39,9 @@ files, and a ticket that needs any of them waits in In Progress, marked
   them only if no running ticket on the repository holds them.
 
 A ticket in review holds no reservation: it is not editing a checkout, and
-holding one would stall the board for as long as CI takes.
+holding one would stall the board for as long as CI takes. A ticket starting
+on files an open pull request changes builds on that pull request instead of
+beside it (below), so the two cannot conflict.
 
 ## 2. Stacked pull requests
 
@@ -58,6 +60,17 @@ start as soon as the one it depends on has its pull request open
   and the merge queue like any other (`src/lib/coder/stack.ts`).
 - If the one under it starts over on a new branch, the stacked pull request
   can never merge as it is: the sweep stops it and says so.
+
+**Stacking on the same files, too.** A ticket starting fresh, with nothing
+else open to build on, looks at the pull requests in review: one whose diff
+changes files in the ticket's scope becomes a prerequisite, and the ticket
+stacks on it as above (`stackOnOverlap` in `src/lib/coder/stack.ts`).
+Started beside it from the merge target, it would not see that change and
+would conflict with it the moment it merged; on top, it sees it, and merges
+after it. It is judged on the files the pull request really changes, not its
+scope, which is often a whole directory. With several, the one sharing the
+most files wins, since a branch has one base; a pull request that conflicts
+with the merge target is not built on. The ticket's chat says which files.
 
 Queens use the same rule, so a Queen moves a chain along as each layer opens
 its pull request rather than as each merges. A Queen also moves again when a
@@ -103,8 +116,16 @@ base into its checkout and resolves it there (`resolveConflicts` in
 A CLI agent in GitHub Actions gets the same through git commands in its own
 checkout. The resolution is held to the ticket's scope (plus the conflicted
 files), checked for leftover markers, pushed as a merge, and goes through CI
-before it can merge. A conflict it cannot resolve without redoing the ticket
-waits for a person, with the reason.
+before it can merge.
+
+A conflict it cannot resolve in all of the ticket's reviews is redone, not
+handed to a person: the pull request is closed with the reason, its branch
+kept, and the Coder Agent builds the same change again on the current code,
+briefed with where the old one is (`rebuildOnBase`). Once only. A rebuild
+that conflicts as badly means the ticket and what changed under it want
+different things, a product decision: the card stops and asks the person, in
+its chat, which should win. A ticket other pull requests are stacked on is
+not rebuilt, since their base would vanish.
 
 ## 5. Agents tell each other what changed
 
