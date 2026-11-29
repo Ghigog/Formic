@@ -25,7 +25,8 @@ export type Diagnosis =
 /* Reading the log.                                                          */
 /* ------------------------------------------------------------------------ */
 
-const TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s?/;
+// GitLab's timestamped traces add a stream tag after the time: "… 00O ", "… 01E+ ".
+const TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s?(?:[0-9a-f]{2}[OE]\+?\s)?/;
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 interface Line {
