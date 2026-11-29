@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_QUESTIONS, productQuestions, type AgentQuestion } from "@/lib/domain/question";
 import { BUG_SEVERITIES, STORY_POINTS, WORK_TYPES, fileScopeSchema, severityFor } from "@/lib/domain/entities";
+import { mockupSchema, type Mockup } from "@/lib/domain/mockup";
 import { validateDag } from "@/lib/domain/dag";
 import { describeProblem, describeProblems } from "@/lib/domain/problems";
 import { normalizeScope } from "@/lib/domain/scope";
@@ -142,11 +143,16 @@ export const decompositionSchema = z.object({
       `Questions for the person, at most ${MAX_QUESTIONS}, when the PRD leaves open a choice that changes the design and neither it, their own words nor the code settles it, or when you doubt the plan covers what they asked. The PM reads them first and answers at once when the answer is clear. Empty otherwise. With any here, the tickets are your draft and the Epic waits for their answer.`,
     )
     .default([]),
+  mockup: mockupSchema
+    .optional()
+    .describe(
+      "Only when the person asked for a mockup of a visual choice: the one HTML file showing it. Leave it out otherwise; never build one unasked.",
+    ),
 });
 
 export function checkDecomposition(
   raw: unknown,
-): { ok: true; tickets: DraftTicket[]; questions: AgentQuestion[] } | { ok: false; correction: string } {
+): { ok: true; tickets: DraftTicket[]; questions: AgentQuestion[]; mockup?: Mockup } | { ok: false; correction: string } {
   const parsed = decompositionSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -162,7 +168,14 @@ export function checkDecomposition(
   const validation = validateDag(
     tickets.map((t) => ({ key: t.key, dependsOn: t.dependsOn, fileScope: t.fileScope })),
   );
-  if (validation.ok) return { ok: true, tickets, questions: parsed.data.questions.slice(0, MAX_QUESTIONS) };
+  if (validation.ok) {
+    return {
+      ok: true,
+      tickets,
+      questions: parsed.data.questions.slice(0, MAX_QUESTIONS),
+      ...(parsed.data.mockup ? { mockup: parsed.data.mockup } : {}),
+    };
+  }
 
   return {
     ok: false,
