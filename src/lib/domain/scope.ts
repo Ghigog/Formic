@@ -14,7 +14,7 @@
 /**
  * Files that many tickets will legitimately need to touch. A ticket declaring
  * one of these cannot run concurrently with another that does; it goes through
- * the serialized lane instead. See docs/tasks/PROT-04-architect-agent.md.
+ * the serialized lane instead.
  */
 export const SHARED_SURFACE = [
   "package.json",

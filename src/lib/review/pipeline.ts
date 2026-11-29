@@ -1094,7 +1094,7 @@ export async function mergeByPerson(
 /**
  * One merge at a time, each rebased on the result of the last. Conflicts the
  * agent cannot resolve cleanly park the card rather than being forced
- * through; see the risk note in docs/tasks/PROT-07-reviewer-agent.md.
+ * through.
  */
 async function mergeTicket(
   projectId: string,
