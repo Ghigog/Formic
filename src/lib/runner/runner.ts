@@ -2007,6 +2007,24 @@ async function takeCliRun(projectId: string, result: RunnerResult): Promise<void
       await askForScope(projectId, ticket, violations, { kept: keep });
       return;
     }
+    // A review's fix is held to the same rule as the Coder's work, and as a
+    // review run in a sandbox (review/pipeline.ts): files nothing running is
+    // using join the scope; files a running ticket holds mean nothing is
+    // pushed, and the review runs again with them once they are free. It
+    // used to stop the card ("Out of scope … Nothing was pushed") for a need
+    // the same ticket's Coder had been allowed.
+    // A merge resolution is still refused for files neither side brought:
+    // a resolution has no business there, whoever holds them.
+    if (violations.length > 0 && result.mode === "fix" && !merged) {
+      if (await widenScope(projectId, ticket, violations)) {
+        violations = [];
+      } else {
+        await cleanUp();
+        const { waitForFiles } = await import("@/lib/review/pipeline");
+        await waitForFiles(projectId, ticket, violations);
+        return;
+      }
+    }
     if (violations.length > 0) {
       await stop(
         `Out of scope: ${violations.slice(0, 5).join(", ")}` +

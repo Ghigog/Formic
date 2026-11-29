@@ -2241,7 +2241,7 @@ export async function sendBack(
  * claim-or-queue as a send-back, so it waits while they are held and is
  * reviewed again with them (see reviewWithFiles) once they are free.
  */
-async function waitForFiles(projectId: string, ticket: TicketDetail, files: string[]): Promise<void> {
+export async function waitForFiles(projectId: string, ticket: TicketDetail, files: string[]): Promise<void> {
   const requested = normalizeScope(files);
   const repo = repository();
   await repo.updateTicket(ticket.id, { scopeRequest: requested });
