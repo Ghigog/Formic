@@ -274,7 +274,7 @@ export async function moveViaApi(
     }
     if (!response!.ok()) {
       throw new Error(
-        `Could not move ${cardId} ${path[i - 1]} to ${path[i]}: ${await response!.text()}`,
+        `Could not move ${cardId} ${path[i - 1]} to ${path[i]} (${response!.status()}): ${await response!.text()}`,
       );
     }
   }
