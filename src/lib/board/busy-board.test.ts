@@ -18,6 +18,8 @@ import { repository } from "@/lib/db";
 import { scoreOf } from "@/lib/colony/game";
 import { publish } from "@/lib/events/bus";
 import { MockVcsClient, resetVcs, setVcs } from "@/lib/vcs";
+import { whyItFailed } from "@/lib/runner/runner";
+import { workedOn } from "@/lib/agents/limit-lift";
 
 /**
  * A busy board, end to end: several tickets overlapping, a merge, and a
@@ -581,4 +583,41 @@ describe("a busy board with a mockup on offer", () => {
     expect(next.status).not.toBe("blocked");
     await expectNothingOnThePerson(repo, asking.id);
   }, 30_000);
+});
+
+describe("a usage limit on a busy board", () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 5 * 3600;
+  /** A failed Claude Code run's log: its rate_limit_event, then its closing report. */
+  const runLog = (status: string, result: string) =>
+    [
+      "2026-09-23T15:40:38.0000000Z ##[group]Run the agent",
+      "2026-09-23T15:40:38.1000000Z ##[endgroup]",
+      `2026-09-23T15:41:30.0000000Z ${JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status, resetsAt, isUsingOverage: false }, uuid: "u", session_id: "s" })}`,
+      `2026-09-23T15:41:32.0000000Z ${JSON.stringify({ type: "result", is_error: true, result, session_id: "s" })}`,
+      "2026-09-23T15:41:32.5000000Z ##[error]Process completed with exit code 1.",
+    ].join("\n");
+  const failed = (log: string) =>
+    [{ runLog: async () => log } as never, { conclusion: "failure", url: "https://github.com/acme/widgets/actions/runs/1" } as never] as const;
+
+  it("marks the key only on Claude Code's own report, until its reset, and lifts it when the account works", async () => {
+    const make = (name: string) => savePreset({ name, provider: "claude-code", model: "", prompt: "x", ownerId: "u1", secretName: "SHARED" });
+    const worker = await make("worker");
+    const sibling = await make("sibling");
+    const repo = repository();
+    const until = async () => [(await repo.presetForRun(worker.id))!.preset.limitedUntil, (await repo.presetForRun(sibling.id))!.preset.limitedUntil];
+
+    // The agent quoted Formic's own fixture while its plan was fine: no mark.
+    await whyItFailed(PROJECT, ...failed(runLog("allowed", "Claude Code hit its usage limit.")), worker.id);
+    expect(await until()).toEqual([null, null]);
+
+    // Its own report says rejected: every agent on the key waits for the real reset.
+    const reason = await whyItFailed(PROJECT, ...failed(runLog("rejected", "You've hit your session limit")), worker.id);
+    expect(reason).toMatch(/^Usage limit reached/);
+    const reset = new Date(resetsAt * 1000).toISOString();
+    expect(await until()).toEqual([reset, reset]);
+
+    // Seen working, the mark lifts whatever set it.
+    await workedOn(PROJECT, sibling.id);
+    expect(await until()).toEqual([null, null]);
+  });
 });

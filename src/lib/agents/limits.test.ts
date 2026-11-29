@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeProviderError, diagnose, finalMessage, isTransientProviderError, lastWords } from "./limits";
+import { describeProviderError, diagnose, finalMessage, isTransientProviderError, lastWords, reportedLimit } from "./limits";
 
 /** A failed "Run the agent" step as GitHub logs it. */
 function stepLog(output: string, prompt = "Turn these into tickets."): string {
@@ -16,34 +16,66 @@ function stepLog(output: string, prompt = "Turn these into tickets."): string {
   ].join("\n");
 }
 
+/** Claude Code's stream-json as the job logs it: its rate_limit_event, then its closing report. */
+function claudeLog(status: string, resetsAt: number, result: string): string {
+  const event = { type: "rate_limit_event", rate_limit_info: { status, resetsAt, rateLimitType: "five_hour", isUsingOverage: false }, uuid: "u", session_id: "s" };
+  const report = { type: "result", subtype: "success", is_error: true, duration_api_ms: 120, result, session_id: "s" };
+  return stepLog(`${JSON.stringify(event)}\n2026-09-23T15:41:32.6000000Z ${JSON.stringify(report)}`);
+}
+
+describe("reportedLimit", () => {
+  it("takes the last event: a later allowed one lifts an earlier rejection", () => {
+    const rejected = claudeLog("rejected", 1790188200, "x");
+    expect(reportedLimit(rejected)).toEqual({ limited: true, until: new Date(1790188200 * 1000) });
+    expect(reportedLimit(`${rejected}\n${claudeLog("allowed", 1790188200, "x")}`)).toEqual({ limited: false, until: null });
+  });
+
+  it("does not count a rejection carried by paid overage", () => {
+    const line = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", isUsingOverage: true }, uuid: "u", session_id: "s" });
+    expect(reportedLimit(line)).toEqual({ limited: false, until: null });
+  });
+
+  it("reads nothing from a log without one, or from the event quoted inside the agent's output", () => {
+    expect(reportedLimit(stepLog("You've hit your session limit"))).toBeNull();
+    const quoted = JSON.stringify({ type: "user", message: { content: '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}' } });
+    expect(reportedLimit(stepLog(quoted))).toBeNull();
+  });
+});
+
 describe("diagnose", () => {
-  it("reads a Claude Code session limit and when it resets", () => {
-    const d = diagnose(stepLog("You've hit your session limit · resets 6:30pm (UTC)"), "Claude Code");
+  it("marks Claude Code out of usage only on its own rate_limit_event, until its reset", () => {
+    const log = claudeLog("rejected", 1790188200, "You've hit your session limit · resets 6:30pm (UTC)");
+    const d = diagnose(log, "Claude Code", { reportsLimits: true });
     expect(d?.kind).toBe("limit");
     expect(d?.until?.toISOString()).toBe("2026-09-23T18:30:00.000Z");
     expect(d?.message).toContain("Claude Code hit its usage limit");
     expect(d?.message).toContain("6:30 PM UTC");
   });
 
-  it("rolls a reset time already past over to the next day", () => {
-    const log = stepLog("You've hit your session limit · resets 3pm (UTC)");
-    expect(diagnose(log, "Claude Code")?.until?.toISOString()).toBe("2026-09-24T15:00:00.000Z");
+  it("does not take a limit line from Claude Code without the event saying so", () => {
+    // Its stream said the plan was fine; the words are a fixture it printed, or a ticket's.
+    const allowed = claudeLog("allowed", 1790188200, "You've hit your session limit · resets 6:30pm (UTC)");
+    expect(diagnose(allowed, "Claude Code", { reportsLimits: true })).toBeNull();
+    const none = stepLog("You've hit your usage limit · resets 6:30pm (UTC)");
+    expect(diagnose(none, "Claude Code", { reportsLimits: true })).toBeNull();
   });
 
-  it("reads a reset in a named time zone", () => {
-    const log = stepLog("5-hour limit reached ∙ resets 11am (America/New_York)");
-    // 11am EDT is 15:00 UTC; 15:41 has passed, so tomorrow.
-    expect(diagnose(log, "Claude Code")?.until?.toISOString()).toBe("2026-09-24T15:00:00.000Z");
+  it("still reads a rejected sign-in from Claude Code's text", () => {
+    expect(diagnose(stepLog("Invalid API key · Please run /login"), "Claude Code", { reportsLimits: true })?.kind).toBe("auth");
   });
 
-  it("reads a weekly reset with a date", () => {
-    const log = stepLog("You've hit your weekly limit · resets Oct 2, 5pm (UTC)");
-    expect(diagnose(log, "Claude Code")?.until?.toISOString()).toBe("2026-10-02T17:00:00.000Z");
+  it("reads a Codex limit given as a clock time, rolling a past one to tomorrow", () => {
+    const log = stepLog("You’ve hit your usage limit. Upgrade to Pro, or try again at 3:15 PM.");
+    expect(diagnose(log, "Codex")?.until?.toISOString()).toBe("2026-09-24T15:15:00.000Z");
   });
 
-  it("reads the older epoch form", () => {
-    const log = stepLog("Claude AI usage limit reached|1790283600");
-    expect(diagnose(log, "Claude Code")?.until?.getTime()).toBe(1790283600 * 1000);
+  it("reads a Codex limit given with a date", () => {
+    const log = stepLog("You've hit your usage limit. Try again at Oct 2nd, 2026 5:00 PM.");
+    expect(diagnose(log, "Codex")?.until?.toISOString()).toBe("2026-10-02T17:00:00.000Z");
+  });
+
+  it("does not read a mention of a usage limit as one", () => {
+    expect(diagnose(stepLog("Fixed: the card now says when the usage limit resets"), "Codex")).toBeNull();
   });
 
   it("reads a Codex limit given as a duration", () => {
@@ -182,10 +214,8 @@ describe("diagnose", () => {
     expect(
       diagnose(stepLog('-      blockedReason: "Claude Code hit its usage limit.",'), "Claude Code"),
     ).toBeNull();
-    // And the words still count, from the CLI that says them.
-    expect(diagnose(stepLog("You've hit your session limit · resets 6:30pm (UTC)"), "Claude Code")?.kind).toBe(
-      "limit",
-    );
+    // And the words still count, from a CLI that says them.
+    expect(diagnose(stepLog("You've hit your usage limit · try again at 6:30 PM"), "Codex")?.kind).toBe("limit");
   });
 
   it("reads a mention of rate limiting as code, not as a refusal", () => {

@@ -129,6 +129,12 @@ afterEach(async () => {
   resetEnvCache();
 });
 
+/** Claude Code's own report of a spent session limit, resetting at 18:30 UTC, then its closing words. */
+const LIMIT_EVENT = [
+  JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1790188200, rateLimitType: "five_hour", isUsingOverage: false }, uuid: "u", session_id: "s" }),
+  JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit · resets 6:30pm (UTC)", session_id: "s" }),
+].join("\n");
+
 describe("whyItFailed", () => {
   const url = "https://github.com/acme/widgets/actions/runs/7";
   const why = (conclusion: string, link: string | null = url) =>
@@ -966,7 +972,7 @@ describe("taking a CLI agent's work", () => {
         "2026-09-23T15:40:38.4614765Z ##[group]Run set -euo pipefail",
         "2026-09-23T15:40:38.4716567Z   PROMPT: Handle the rate limit",
         "2026-09-23T15:40:38.4744084Z ##[endgroup]",
-        "2026-09-23T15:41:32.5220071Z You've hit your session limit · resets 6:30pm (UTC)",
+        `2026-09-23T15:41:32.5220071Z ${LIMIT_EVENT}`,
         "2026-09-23T15:41:32.7166259Z ##[error]Process completed with exit code 1.",
       ].join("\n"),
     );
@@ -987,7 +993,7 @@ describe("taking a CLI agent's work", () => {
     const url = "https://github.com/acme/widgets/actions/runs/3";
     MockVcsClient.runner().logs.set(
       url,
-      ["2026-09-23T15:41:32.5220071Z You've hit your session limit · resets 6:30pm (UTC)", "##[error]Process completed with exit code 1."].join("\n"),
+      [`2026-09-23T15:41:32.5220071Z ${LIMIT_EVENT}`, "##[error]Process completed with exit code 1."].join("\n"),
     );
     const make = (name: string) =>
       savePreset({ name, provider: "claude-code", model: "", prompt: "x", secretName: "SHARED_TOKEN", ownerId: "u1" });
@@ -1067,7 +1073,7 @@ describe("taking a CLI agent's work", () => {
         "2026-09-23T15:40:38.4614765Z ##[group]Run set -euo pipefail",
         "2026-09-23T15:40:38.4716567Z   PROMPT: Handle the rate limit",
         "2026-09-23T15:40:38.4744084Z ##[endgroup]",
-        "2026-09-23T15:41:32.5220071Z You've hit your session limit · resets 6:30pm (UTC)",
+        `2026-09-23T15:41:32.5220071Z ${LIMIT_EVENT}`,
         "2026-09-23T15:41:32.7166259Z ##[error]Process completed with exit code 1.",
       ].join("\n"),
     );

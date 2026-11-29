@@ -440,6 +440,8 @@ export async function whyItFailed(
   client: VcsClient,
   result: RunnerResult,
   presetId: string | null,
+  /** Told when the run stopped on a usage limit, with when it resets if known. */
+  onLimit?: (until: Date | null) => void,
 ): Promise<string> {
   const log = result.url ? `Log: ${result.url}` : "";
   if (result.conclusion === "cancelled") {
@@ -454,11 +456,10 @@ export async function whyItFailed(
 
   const repo = repository();
   const found = presetId ? await repo.presetForRun(presetId) : null;
-  const label = found
-    ? (providerInfo(found.preset.provider)?.label ?? "The agent").split(" (")[0]!
-    : "The agent";
+  const info = found ? providerInfo(found.preset.provider) : undefined;
+  const label = (info?.label ?? "The agent").split(" (")[0]!;
 
-  const diagnosis = diagnose(text, label);
+  const diagnosis = diagnose(text, label, { reportsLimits: info?.cli === "claude" });
   if (!diagnosis) {
     const last = lastWords(text);
     if (last === NO_CHANGES_ECHO) {
@@ -474,6 +475,7 @@ export async function whyItFailed(
         )
       : plain;
   }
+  if (diagnosis.kind === "limit") onLimit?.(diagnosis.until);
   if (diagnosis.kind === "limit" && diagnosis.until && found) {
     const marked = await markKeyLimited(found.preset.id, { until: diagnosis.until, note: diagnosis.message });
     for (const presetId of marked) {
@@ -1783,11 +1785,9 @@ async function completeCliAsk(projectId: string, result: RunnerResult): Promise<
     const { finishSessionAnswer } = await import("@/lib/assistant/turn");
     if (result.conclusion !== "success") {
       await cleanUp();
-      await finishSessionAnswer(projectId, message.id, result.job, {
-        reply: null,
-        failure: await whyItFailed(projectId, client, result, message.runnerAgent),
-        changeSha: null,
-      });
+      let limited: { until: Date | null } | undefined;
+      const failure = await whyItFailed(projectId, client, result, message.runnerAgent, (until) => (limited = { until }));
+      await finishSessionAnswer(projectId, message.id, result.job, { reply: null, failure, changeSha: null, limited });
       return;
     }
     const reply = await client.readFile(ANSWER_PATH, staging).catch(() => null);
