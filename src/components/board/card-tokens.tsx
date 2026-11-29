@@ -83,7 +83,8 @@ function Count({ tokensIn, tokensOut }: { tokensIn: number; tokensOut: number })
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
         onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-        className="tabular-nums"
+        // 24px at least, the touch target axe asks for: the 12px text alone made it ~16px.
+        className="inline-flex min-h-6 min-w-6 items-center justify-end tabular-nums"
       >
         {compact(tokensIn + tokensOut)}
       </button>

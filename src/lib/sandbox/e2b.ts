@@ -50,6 +50,14 @@ class E2BSandboxHandle implements SandboxHandle {
   private current: SandboxState = "provisioning";
   private timer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /**
+   * The checkout's absolute path once the clone is in: where every command
+   * runs and every file is read from, as the local provider does with its
+   * directory. Before it is set (the clone itself) commands run in the VM's
+   * home. Without it, git ran one directory above the clone, and every
+   * restack since #1225 failed with "not a git repository".
+   */
+  private root: string | null = null;
 
   constructor(
     readonly id: string,
@@ -69,6 +77,16 @@ class E2BSandboxHandle implements SandboxHandle {
 
   markReady(): void {
     this.current = "ready";
+  }
+
+  enter(root: string): void {
+    this.root = root;
+  }
+
+  private within(relative: string | undefined): string | undefined {
+    if (!this.root) return relative;
+    if (!relative) return this.root;
+    return relative.startsWith("/") ? relative : `${this.root}/${relative}`;
   }
 
   async exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
@@ -98,7 +116,7 @@ class E2BSandboxHandle implements SandboxHandle {
 
     try {
       const result = await this.sandbox.commands.run(command, {
-        cwd: options.cwd,
+        cwd: this.within(options.cwd),
         envs: options.env,
         timeoutMs: options.timeoutMs ?? 5 * 60 * 1000,
         onStdout: (d) => emit("stdout", d),
@@ -140,7 +158,7 @@ class E2BSandboxHandle implements SandboxHandle {
   }
 
   async readFile(path: string): Promise<string> {
-    return this.sandbox.files.read(path);
+    return this.sandbox.files.read(this.within(path)!);
   }
 
   async dispose(): Promise<void> {
@@ -196,9 +214,17 @@ export class E2BSandboxProvider implements SandboxProvider {
       );
     }
 
+    const root = await handle.exec("cd repo && pwd", { signal: options.signal });
+    const dir = root.stdout.trim();
+    if (root.exitCode !== 0 || !dir.startsWith("/")) {
+      await handle.dispose();
+      throw new SandboxError(`Could not find the clone: ${root.stderr.trim() || dir}`);
+    }
+    handle.enter(dir);
+
     if (options.branchName) {
       const branch = await handle.exec(
-        `cd repo && git checkout -b ${shellQuote(options.branchName)}`,
+        `git checkout -b ${shellQuote(options.branchName)}`,
         { signal: options.signal },
       );
       if (branch.exitCode !== 0) {
