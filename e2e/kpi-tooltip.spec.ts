@@ -24,10 +24,12 @@ test("the tooltip stays inside the figure at the first and last marks", async ({
     route.fulfill({
       json: {
         window: "30d",
-        tiles: { done: 20, inFlight: 2, cycleTimeDays: 2, passRate: 0.8, unchangedAfterSpec: 0.9, costPerPointCents: null, firstTryRate: null },
+        tiles: { done: 20, inFlight: 2, cycleTimeDays: 2, passRate: 0.8, unchangedAfterSpec: 0.9, costPerPointCents: null, firstTryRate: null, tokensUsed: 0, tokensPerPoint: null },
         previous: null,
-        records: { bestWeek: null, longestRun: null, fastestTicket: null },
+        records: { bestWeek: null, longestRun: null, fastestTicket: null, heaviestTicket: null },
         timeInColumn: { backlog: null, todo: null, in_progress: null, in_review: null },
+        tokensInColumn: { backlog: null, todo: null, in_progress: null, in_review: null, done: null },
+        tokensPerDone: [],
         throughput,
         cycleTime: [],
         quality: [],
@@ -74,10 +76,12 @@ test("tapping a bar lists its tickets, and choosing one opens its drawer", async
     route.fulfill({
       json: {
         window: "30d",
-        tiles: { done: 1, inFlight: 0, cycleTimeDays: 2, passRate: 0.8, unchangedAfterSpec: 0.9, costPerPointCents: null, firstTryRate: null },
+        tiles: { done: 1, inFlight: 0, cycleTimeDays: 2, passRate: 0.8, unchangedAfterSpec: 0.9, costPerPointCents: null, firstTryRate: null, tokensUsed: 0, tokensPerPoint: null },
         previous: null,
-        records: { bestWeek: null, longestRun: null, fastestTicket: null },
+        records: { bestWeek: null, longestRun: null, fastestTicket: null, heaviestTicket: null },
         timeInColumn: { backlog: null, todo: null, in_progress: null, in_review: null },
+        tokensInColumn: { backlog: null, todo: null, in_progress: null, in_review: null, done: null },
+        tokensPerDone: [],
         throughput,
         cycleTime: [],
         quality: [],
