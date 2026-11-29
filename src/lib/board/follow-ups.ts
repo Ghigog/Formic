@@ -10,7 +10,6 @@ import { positionBetween } from "@/lib/ordering";
 import { boardPorts } from "@/lib/board/ports";
 import { waitingOnReason } from "@/lib/domain/notice";
 import { columnOf } from "@/lib/domain/status";
-import { postPmMessage } from "@/lib/assistant/pm-messages";
 import type { BlockedByFix } from "@/lib/agents/ports";
 
 /**
@@ -163,9 +162,12 @@ export function waitingOnFixReason(fix: BlockedByFix, key: string): string {
 
 /**
  * The Reviewer found red CI that is not this ticket's. The bug that fixes it
- * joins the ticket's Epic and the ticket depends on it. A Queen on the Epic
- * starts it at once; without one the PM tells the person it needs to go and
- * asks only for their confirmation.
+ * joins the ticket's Epic, the ticket depends on it, and it starts at once.
+ *
+ * It used to wait in To Do, without a Queen on the Epic, for the person to
+ * confirm a PM proposal: the ticket behind it could not merge until then,
+ * and the fix was needed either way. Starting a prerequisite is the board's
+ * to do (AGENTS.md), so nothing is asked.
  */
 export async function requestFix(projectId: string, source: TicketDetail, fix: BlockedByFix): Promise<BoardCard> {
   const repo = repository();
@@ -179,6 +181,8 @@ export async function requestFix(projectId: string, source: TicketDetail, fix: B
     if (!sourceCard?.dependsOn.includes(open.id)) {
       await repo.addDependencies([{ ticketId: source.id, dependsOnTicketId: open.id }]);
     }
+    // One raised before fixes started on their own may still sit in To Do.
+    await startFix(projectId, open);
     return open;
   }
   const epic = await repo.cardById(source.epicId);
@@ -204,29 +208,7 @@ export async function requestFix(projectId: string, source: TicketDetail, fix: B
   await repo.addDependencies([{ ticketId: source.id, dependsOnTicketId: card.id }]);
   await publish(projectId, { type: "card.created", cardId: card.id, kind: "ticket", epicId: source.epicId });
 
-  const queened = (await repo.listQueens(projectId)).some((q) => q.cardId === source.epicId);
-  if (queened) {
-    await boardPorts().service.applyTransition(projectId, {
-      cardId: card.id,
-      kind: "ticket",
-      from: columnOf(card),
-      to: "in_progress",
-      position: card.position,
-      actor: "system",
-    });
-  } else {
-    await postPmMessage(projectId, {
-      content: `${source.key} is blocked: ${fix.check} fails and its change does not touch it. ${fix.cause}\n\nThe fix needs to go first: added ${card.key}: ${fix.bug.title}. Start it?`,
-      cards: [{ id: card.id, key: card.key, title: card.title }],
-      proposals: [
-        {
-          summary: `Start ${card.key}: ${fix.bug.title}`,
-          action: { type: "move_card", key: card.key, to: "in_progress" },
-          state: "proposed",
-        },
-      ],
-    });
-  }
+  await startFix(projectId, card);
   return card;
 }
 
@@ -269,4 +251,17 @@ export function fixScope(fix: BlockedByFix): string[] {
   const scope = fix.bug.scope.map((p) => p.trim()).filter(Boolean);
   if (at && !scope.some((p) => at === p || at.startsWith(`${p.replace(/\/$/, "")}/`))) scope.push(at);
   return scope;
+}
+
+/** Moves a fix still in To Do into In Progress, where the queue starts it as soon as a slot is free. */
+async function startFix(projectId: string, card: BoardCard): Promise<void> {
+  if (columnOf(card) !== "todo") return;
+  await boardPorts().service.applyTransition(projectId, {
+    cardId: card.id,
+    kind: "ticket",
+    from: "todo",
+    to: "in_progress",
+    position: card.position,
+    actor: "system",
+  });
 }

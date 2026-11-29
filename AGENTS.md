@@ -48,6 +48,10 @@ work lands.
 
 ## The board decides what it can
 
+The goal: the board takes tickets through and fixes them as quickly and
+reliably as possible. A step that waits on the person must be one only the
+person can take.
+
 Formic's own agents write most of this codebase, one narrow ticket at a
 time. Each ticket's cautious default ("ask the person", "propose it in the
 PM chat", "mark the whole key") looked reasonable alone; together they

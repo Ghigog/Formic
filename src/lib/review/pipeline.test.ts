@@ -966,14 +966,15 @@ describe("red CI the ticket's change did not cause", () => {
     expect(card.dependsOn).toEqual([bug.id]);
   });
 
-  it("asks the person in chat, with one confirmation, when the Epic has no Queen", async () => {
-    const { prNumber } = await seed();
+  it("starts the fix at once without a Queen too, and asks the person nothing", async () => {
+    const { ticketId, epicId, prNumber } = await seed();
 
     await reviewPullRequest(PROJECT, prNumber, (await vcs.pullRequest(prNumber)).headSha);
 
+    const bug = (await repository().ticketsForEpic(epicId)).find((t) => t.id !== ticketId)!;
+    expect(["queued", "running"]).toContain(bug.status);
     const messages = (await repository().assistantMessages(PROJECT)).messages;
-    const ask = messages.find((m) => m.content.includes(fix.check));
-    expect(ask?.proposals?.map((p) => p.action)).toEqual([expect.objectContaining({ type: "move_card", to: "in_progress" })]);
+    expect(messages.flatMap((m) => m.proposals ?? [])).toEqual([]);
   });
 
   it("starts the fix at once when a Queen is running the Epic", async () => {

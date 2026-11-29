@@ -250,7 +250,7 @@ describe("a busy board", () => {
     expect(chat).not.toMatch(/Re-run .* on GitHub/);
   });
 
-  it("gives two tickets blocked by the same red check one fix between them, and asks about it once", async () => {
+  it("gives two tickets blocked by the same red check one fix between them, starts it, and asks the person nothing", async () => {
     const repo = repository();
     const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
     const base = { epicId: epic.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };
@@ -272,8 +272,10 @@ describe("a busy board", () => {
     const bugs = (await repo.ticketsForEpic(epic.id)).filter((t) => t.workType === "bug");
     expect(bugs).toHaveLength(1);
     for (const t of [one, two]) expect((await repo.cardById(t!.id))!.dependsOn).toEqual([bugs[0]!.id]);
-    const asks = (await repo.assistantMessages(PROJECT)).messages.filter((m) => m.content.includes(fix.check));
-    expect(asks).toHaveLength(1);
+    // No Queen on this Epic: the fix starts anyway, since both tickets need it.
+    expect(["queued", "running"]).toContain((await repo.cardById(bugs[0]!.id))!.status);
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+    expect((await repo.assistantMessages(PROJECT)).messages.filter((m) => m.content.includes(fix.check))).toEqual([]);
   });
 
   it("drafts requests added during a usage limit once it lifts, and tells the person nothing", async () => {
