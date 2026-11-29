@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DISPLAY_RULE } from "@/lib/agents/prompts";
+import { DISPLAY_RULE, SHARED_CODE_RULE } from "@/lib/agents/prompts";
 
 import {
   STOPPED_BY_PERSON,
@@ -1482,6 +1482,8 @@ describe("a CLI agent fixing red CI", () => {
       maxAttempts: 3,
     });
     expect(prompt).toContain(DISPLAY_RULE);
+    // The same rule as an agent run on the server.
+    expect(prompt).toContain(SHARED_CODE_RULE);
     expect(prompt).toContain("- Seed the test (1 pt): waiting for the person");
     expect(prompt).toContain("- Old idea (2 pt): dismissed");
 

@@ -41,6 +41,7 @@ import {
   RUBRIC_FIX_RULE,
   PRODUCT_BRIEF,
   REVIEWER_BRIEF,
+  SHARED_CODE_RULE,
   REVIEWER_AUDIT_RULE,
   REVIEWER_PROOF_RULE,
   REVIEWER_FOLLOW_UP_RULE,
@@ -169,6 +170,7 @@ const cliRules = (mode: CodeMode) => `Rules that are enforced, not advisory:
 - ${CHECKPOINT_RULE}
 - ${mode === "implement" ? `${CODER_DESIGN_RULE}\n- ${CODER_SCOPE_RULE}\n- ${FOLLOW_UP_RULE}` : `${REVIEWER_SCOPE_RULE}\n- ${REVIEWER_FOLLOW_UP_RULE}`} Put follow-ups in the summary as a "Follow-ups:" section, one "- [needed] Title (N pt): what and why" or "- [nice to have] Title (N pt): what and why" per line, before the plan.\n- ${RUBRIC_FIX_RULE} Put them in the summary as a "Rubric fixes:" section, one "- Collum 5b: what is wrong -> the change you suggest" per line.${mode === "implement" ? "" : `\n- ${REVIEWER_PROOF_RULE}\n- ${REVIEWER_AUDIT_RULE}`}
 - Match the surrounding code. Read neighbouring files before you write.
+- ${SHARED_CODE_RULE}
 - ${CHECKS_RULE}
 - ${DISPLAY_RULE}
 - ${VERIFY_RULE}
