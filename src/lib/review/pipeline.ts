@@ -33,7 +33,6 @@ import {
 } from "@/lib/vcs";
 import { type Workspace, commandFailure, guidedWorkspace, scopedWorkspace } from "@/lib/sandbox/workspace";
 import { inTicketLane } from "./lane";
-import { classifyFailure } from "./rerun/classify";
 import {
   type MergeBatch,
   claimMergeSlot,
@@ -393,6 +392,8 @@ function ceilingReason(
   red: CheckSummary[],
   maxReviews: number,
   logs: FailingCheck[],
+  /** Whether the board already ran the red checks a second time, on a branch up to date with its base. */
+  retried = false,
 ): string {
   if (red.length === 0) {
     return `${REVIEW_CEILING}: ${ticket.key} was reviewed ${maxReviews} times without being approved`;
@@ -403,10 +404,14 @@ function ceilingReason(
     const notes = log.annotations.slice(0, 3).map((a) => `${a.path}${a.line ? `:${a.line}` : ""} ${a.message}`);
     return [`${log.name}: ${log.summary}`, ...notes];
   });
+  const again = retried ? `, again after the board ran it a second time on a branch up to date with ${pull.baseBranch}` : "";
+  const rerun = retried
+    ? `A green run of ${names} still merges it by itself. Or say`
+    : `Re-run ${names} on GitHub and the card carries on by itself if it passes, or say`;
   const options = approved
     ? [
-        `${names} fails on the commit the Reviewer Agent approved on pull request #${pull.number}, so the change is vouched for and the check is the question.`,
-        `Re-run ${names} on GitHub and the card carries on by itself if it passes, or say "resume" in ${ticket.key}'s chat to give the reviews another go at it, or close the pull request and move ${ticket.key} to To Do, then In Progress, to redo it on the current code.`,
+        `${names} fails on the commit the Reviewer Agent approved on pull request #${pull.number}${again}, so the change is vouched for and the check is the question.`,
+        `${rerun} "resume" in ${ticket.key}'s chat to give the reviews another go at it, or close the pull request and move ${ticket.key} to To Do, then In Progress, to redo it on the current code.`,
       ]
     : [
         `You can re-run ${names} on GitHub, say "resume" in ${ticket.key}'s chat to give the reviews another go, or close the pull request and move ${ticket.key} to To Do, then In Progress, to redo it.`,
@@ -615,19 +620,16 @@ export async function closeAlreadyDone(
     }
     // Nothing in the code needed changing, so a red check on this unchanged
     // head is not the code's: it failed on its own (a network stall in an
-    // install, a lost runner). Left as it is, the review sends the ticket
-    // back for the same red check, the coder finds nothing to do again, and
-    // the two go round for as long as the attempts last.
-    const rerun = await rerunRedActions(client, pull.headBranch, await client.checksFor(pull.headSha), {
-      onlyWithReason: true,
-    }).catch(() => ({ started: 0, declined: [] as string[] }));
-    if (rerun.started === 0 && rerun.declined.length > 0) {
-      // Main may already hold the fix: bring it in before giving up.
-      if (await bringMainInIfBehind(projectId, ticket, client, pull)) return;
+    // install, a lost runner, a slow test). Left as it is, the review sends
+    // the ticket back for the same red check, the coder finds nothing to do
+    // again, and the two go round for as long as the attempts last.
+    const retry = await retryBeforeStopping(projectId, ticket, client, pull);
+    if (retry === "updating") return;
+    if (retry === "spent") {
       await stallTicket(
         projectId,
         ticket,
-        `${rerun.declined.join(", ")} failed on code that has not changed, and was not run again: its log shows no network or install error, lost runner or known-unreliable test, so a repeat would fail the same way. The failure needs a fix.`,
+        `${failingNames(await client.checksFor(pull.headSha))} failed on code that has not changed, again after the board ran it a second time, on a branch up to date with ${pull.baseBranch}. The failure needs a fix.`,
         { blocked: true, stalledIn: "in_review", stage: STAGE_PR },
       );
       return;
@@ -666,43 +668,62 @@ export async function closeAlreadyDone(
  * on a later attempt failed twice, and that is the code's. Returns how many
  * runs it started again. Checks from outside Actions have no run to repeat.
  */
-export async function rerunRedActions(
-  client: VcsClient,
-  branch: string,
-  checks: CheckSummary[],
-  options: { onlyWithReason: true },
-): Promise<{ started: number; declined: string[] }>;
-export async function rerunRedActions(client: VcsClient, branch: string, checks: CheckSummary[]): Promise<number>;
-export async function rerunRedActions(
-  client: VcsClient,
-  branch: string,
-  checks: CheckSummary[],
-  options?: { onlyWithReason: true },
-): Promise<number | { started: number; declined: string[] }> {
-  const byRun = new Map<string, string>();
-  for (const c of failing(checks)) {
-    const id = /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? "")?.[1];
-    if (id && !byRun.has(id)) byRun.set(id, c.name);
-  }
-  const declined: string[] = [];
+export async function rerunRedActions(client: VcsClient, branch: string, checks: CheckSummary[]): Promise<number> {
+  const runIds = redRunIds(checks);
   let started = 0;
-  if (byRun.size > 0) {
+  if (runIds.length > 0) {
     const runs = await client.branchRuns(branch);
-    for (const [id, name] of byRun) {
+    for (const id of runIds) {
       const run = runs.find((r) => /\/runs\/(\d+)/.exec(r.url)?.[1] === id);
       if (run && run.attempt > 1) continue;
-      if (options?.onlyWithReason) {
-        const log = run ? await client.runLog(run.url).catch(() => null) : null;
-        if (!classifyFailure(log).rerun) {
-          declined.push(name);
-          continue;
-        }
-      }
       await client.rerunFailedJobs(Number(id));
       started++;
     }
   }
-  return options ? { started, declined } : started;
+  return started;
+}
+
+/** The Actions run ids behind the red checks, each once. */
+function redRunIds(checks: CheckSummary[]): string[] {
+  const ids = failing(checks).map((c) => /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? "")?.[1]);
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+function failingNames(checks: CheckSummary[]): string {
+  return failing(checks).map((c) => c.name).join(", ") || "CI";
+}
+
+/**
+ * What the board does about red CI on a head nobody is changing, before it
+ * stops for a person: bring the base in if the branch is behind it (main may
+ * hold the fix, and it runs CI afresh), else run the failed jobs again once.
+ *
+ * A red check is not proof the code is wrong: a slow test, a lost runner or a
+ * network stall fails on its own, and a person asked to "re-run it on GitHub"
+ * was being asked to do what the board can. "spent" means both are used up:
+ * red again after a re-run, on a branch up to date with its base. Only then
+ * is there something for a person, or a fix, to decide. "none" means there
+ * was no red Actions run to repeat.
+ */
+export async function retryBeforeStopping(
+  projectId: string,
+  ticket: TicketDetail,
+  client: VcsClient,
+  pull: PullRequestDetail,
+): Promise<"updating" | "rerun" | "spent" | "none"> {
+  if (await bringMainInIfBehind(projectId, ticket, client, pull).catch(() => false)) return "updating";
+  const checks = await client.checksFor(pull.headSha).catch(() => [] as CheckSummary[]);
+  if (redRunIds(checks).length === 0) return "none";
+  const started = await rerunRedActions(client, pull.headBranch, checks).catch(() => 0);
+  if (started === 0) return "spent";
+  await publish(projectId, {
+    type: "run.thought",
+    runId: "",
+    ticketId: ticket.id,
+    kind: "text",
+    text: `${failingNames(checks)} failed on a commit nobody is changing, so the board is running it again once.`,
+  });
+  return "rerun";
 }
 
 /**
@@ -1392,12 +1413,16 @@ async function reviewTicket(
 
   if (attempt > maxReviews) {
     const ceilingClient = vcs(project.repoFullName, (await credentialsForProject(project)).repoToken);
+    // Out of reviews is not out of options: red CI gets the base brought in,
+    // or one more run, before anyone is asked.
+    const retry = red.length > 0 ? await retryBeforeStopping(projectId, ticket, ceilingClient, pull) : "none";
+    if (retry === "updating" || retry === "rerun") return;
     const failing: FailingCheck[] = [];
     for (const check of red) {
       const log = await ceilingClient.checkLog(check.id).catch(() => null);
       if (log) failing.push(log);
     }
-    await stallTicket(projectId, ticket, ceilingReason(ticket, pull, red, maxReviews, failing), {
+    await stallTicket(projectId, ticket, ceilingReason(ticket, pull, red, maxReviews, failing, retry === "spent"), {
       blocked: true,
       stalledIn: "in_review",
     });
@@ -1542,15 +1567,17 @@ async function reviewTicket(
     const changed = await checkout.raw.changedFiles();
     if (changed.length === 0) {
       if (red.length > 0) {
-        // Main may already hold the fix: bring it in before giving up.
-        if (await bringMainInIfBehind(projectId, ticket, client, pull)) {
+        // Main may already hold the fix, or the check failed on its own:
+        // bring main in, or run it again once, before giving up.
+        const retry = await retryBeforeStopping(projectId, ticket, client, pull);
+        if (retry === "updating" || retry === "rerun") {
           await run.finish(outcome);
           return;
         }
         const reason =
-          `${names} is failing on pull request #${pull.number} and the Reviewer Agent had no fix to offer. ` +
-          `Re-run ${names} on GitHub if the check is the problem; if the change is, close the pull request and ` +
-          `move ${ticket.key} to To Do, then In Progress, to redo it on the current code.`;
+          `${names} is failing on pull request #${pull.number}, again after the board ran it a second time on a branch up to date with ${pull.baseBranch}, ` +
+          `and the Reviewer Agent had no fix to offer. Close the pull request and move ${ticket.key} to To Do, then ` +
+          `In Progress, to redo it on the current code.`;
         await stallTicket(projectId, ticket, reason, { blocked: true, stalledIn: "in_review" });
         await run.finish({ ...outcome, ok: false, error: reason, blocked: true });
         return;
@@ -2107,7 +2134,11 @@ export async function approve(
     }
     const fresh = await repo.ticketDetail(ticket.id);
     if (!fresh || fresh.status === "merged") return;
-    await stallTicket(projectId, fresh, ceilingReason(fresh, pull, red, fresh.attempts, logs), { blocked: true, stalledIn: "in_review" });
+    // A green re-run, or green CI on the base brought in, merges it from
+    // react(): an approved head with green CI merges whatever the card says.
+    const retry = await retryBeforeStopping(projectId, fresh, client, pull);
+    if (retry === "updating" || retry === "rerun") return;
+    await stallTicket(projectId, fresh, ceilingReason(fresh, pull, red, fresh.attempts, logs, retry === "spent"), { blocked: true, stalledIn: "in_review" });
     return;
   }
   if (red.length > 0) {

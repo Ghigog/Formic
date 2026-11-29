@@ -232,6 +232,29 @@ describe("an approval of a commit whose CI is red", () => {
     expect(ticket.blockedReason).toContain("fails on the approved commit");
     expect((await vcs.pullRequest(prNumber)).merged).toBe(false);
   });
+
+  it("runs the red check again once before it stops anyone, and a green run merges it", async () => {
+    const { ticketId, prNumber } = await seedApproved(true);
+    const headSha = MockVcsClient.setChecks(prNumber, "failure");
+    const pull = await vcs.pullRequest(prNumber);
+    (await vcs.checksFor(headSha))[0]!.detailsUrl = `https://github.com/${REPO}/actions/runs/91/job/1`;
+    const run = { name: "CI", sha: headSha, status: "completed", conclusion: "failure", attempt: 1, startedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", url: `https://github.com/${REPO}/actions/runs/91` };
+    MockVcsClient.runner().branchRuns.set(pull.headBranch, [run]);
+    await repository().updateTicket(ticketId, { reviewedSha: headSha });
+
+    // Approved again, unchanged, on red CI: the board re-runs it rather than ask.
+    await approve(PROJECT, (await repository().ticketDetail(ticketId))!, prNumber, headSha, verdict);
+    expect(MockVcsClient.runner().reruns).toEqual([91]);
+    expect((await repository().ticketDetail(ticketId))!.status).not.toBe("blocked");
+
+    // Red again on the second attempt: now it stops, saying the board tried.
+    run.attempt = 2;
+    await approve(PROJECT, (await repository().ticketDetail(ticketId))!, prNumber, headSha, verdict);
+    expect(MockVcsClient.runner().reruns).toEqual([91]);
+    const blocked = (await repository().ticketDetail(ticketId))!;
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.blockedReason).toContain("again after the board ran it a second time");
+  });
 });
 
 describe("a merge that fails", () => {
@@ -603,24 +626,32 @@ describe("closeAlreadyDone", () => {
     expect(MockVcsClient.runner().reruns).toEqual([77]);
   });
 
-  it("blocks rather than re-run a check whose log shows a failing assertion", async () => {
+  it("runs a failing assertion again once too, and blocks only when it fails a second time", async () => {
+    // An assertion fails on its own as well: a slow page, an order-dependent
+    // test. The board runs it once more before it asks anyone.
     const { ticketId } = await seedTicketWithPull({ merged: false, state: "open" });
     const ticket = (await repository().ticketDetail(ticketId))!;
     const pull = await vcs.pullRequest(ticket.prNumber!);
     MockVcsClient.setChecks(pull.number, "failure");
     (await vcs.checksFor(pull.headSha))[0]!.detailsUrl = `https://github.com/${REPO}/actions/runs/78/job/9`;
     const url = `https://github.com/${REPO}/actions/runs/78`;
-    MockVcsClient.runner().branchRuns.set(pull.headBranch, [
-      { name: "CI", sha: pull.headSha, status: "completed", conclusion: "failure", attempt: 1, startedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", url },
-    ]);
+    const run = { name: "CI", sha: pull.headSha, status: "completed", conclusion: "failure", attempt: 1, startedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", url };
+    MockVcsClient.runner().branchRuns.set(pull.headBranch, [run]);
     MockVcsClient.runner().logs.set(url, "AssertionError: expected 2 to be 3");
+    await repository().updateTicket(ticketId, { branchName: pull.headBranch });
 
-    await closeAlreadyDone(PROJECT, ticket, { summary: "already there", detail: "found in place" });
+    await closeAlreadyDone(PROJECT, (await repository().ticketDetail(ticketId))!, { summary: "already there", detail: "found in place" });
+    expect(MockVcsClient.runner().reruns).toEqual([78]);
+    expect((await repository().ticketDetail(ticketId))!.status).toBe("review");
+    await settleLaunched();
 
-    expect(MockVcsClient.runner().reruns).toEqual([]);
+    run.attempt = 2;
+    run.conclusion = "failure";
+    await closeAlreadyDone(PROJECT, (await repository().ticketDetail(ticketId))!, { summary: "s", detail: "d" });
+    expect(MockVcsClient.runner().reruns).toEqual([78]);
     const after = (await repository().ticketDetail(ticketId))!;
     expect(after.status).toBe("blocked");
-    expect(after.blockedReason).toContain("was not run again");
+    expect(after.blockedReason).toContain("again after the board ran it a second time");
   });
 
   it("brings main in rather than block, when the branch is behind it", async () => {
@@ -641,7 +672,7 @@ describe("closeAlreadyDone", () => {
 
     const head = (await vcs.pullRequest(pull.number)).headSha;
     await vi.waitFor(async () => expect((await vcs.pullRequest(pull.number)).headSha).not.toBe(head));
-    expect((await repository().ticketDetail(ticketId))!.blockedReason ?? "").not.toContain("was not run again");
+    expect((await repository().ticketDetail(ticketId))!.blockedReason ?? "").not.toContain("needs a fix");
   });
 });
 

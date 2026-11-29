@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runCoderAgent } from "@/lib/coder/pipeline";
 import { setCheckoutFactory } from "@/lib/coder/checkout";
-import { markMergedExternally, resetPullRequestSweep, reviewPullRequest } from "@/lib/review/pipeline";
+import { approve, markMergedExternally, resetPullRequestSweep, reviewPullRequest } from "@/lib/review/pipeline";
 import { resetMergeLanes } from "@/lib/review/lane";
 import { settleLaunched, startRun } from "@/lib/agents/pipeline";
 import { savePreset } from "@/lib/agents/presets";
@@ -214,6 +214,40 @@ describe("a busy board", () => {
     expect((await repo.ticketDetail(fixing!.id))!.attempts).toBeLessThanOrEqual(1);
     const chat = (await repo.cardChatMessages(fixing!.id)).messages.map((m) => m.content).join("\n");
     expect(chat).not.toMatch(/Out of reviews|say yes|allow them/i);
+  });
+
+  it("runs an approved ticket's red check again on its own, and merges it when it passes, without asking the person", async () => {
+    // A check that fails by chance (a slow browser test) on a commit the
+    // Reviewer approved. EPIC-293-T1 sat blocked 17 hours on exactly this,
+    // its card telling the person to re-run the check on GitHub.
+    const repo = repository();
+    await repo.setAutoMerge(PROJECT, true);
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const [approved] = await repo.createTickets([
+      { epicId: epic.id, key: "T-1", title: "Approved", description: "d", acceptanceCriteria: ["c"], fileScope: ["src/lib/a"], size: "M", position: 1, dependsOnKeys: [] },
+    ]);
+    const pull = await vcs.openPullRequest({ headBranch: "t-1", baseBranch: "main", title: "T-1", body: "" });
+    const head = MockVcsClient.setChecks(pull.number, "failure");
+    (await vcs.checksFor(head))[0]!.detailsUrl = `https://github.com/${REPO}/actions/runs/501/job/1`;
+    MockVcsClient.runner().branchRuns.set("t-1", [
+      { name: "CI", sha: head, status: "completed", conclusion: "failure", attempt: 1, startedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", url: `https://github.com/${REPO}/actions/runs/501` },
+    ]);
+    await repo.updateTicket(approved!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "t-1", reviewedSha: head });
+    setAgents({ reviewer: new ApprovingReviewer() } as never);
+
+    // Approved again, unchanged, on red: the board runs the check again itself.
+    await approve(PROJECT, (await repo.ticketDetail(approved!.id))!, pull.number, head, { summary: "ok", detail: "" });
+    expect(MockVcsClient.runner().reruns).toEqual([501]);
+    expect((await repo.ticketDetail(approved!.id))!.status).toBe("review");
+
+    // The re-run passes: the approved head merges on that report alone.
+    MockVcsClient.setChecks(pull.number, "success");
+    await reviewPullRequest(PROJECT, pull.number, (await vcs.pullRequest(pull.number)).headSha);
+    await until(async () => (await repo.ticketDetail(approved!.id))!.status === "merged", "T-1 merged");
+
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+    const chat = (await repo.cardChatMessages(approved!.id)).messages.map((m) => m.content).join("\n");
+    expect(chat).not.toMatch(/Re-run .* on GitHub/);
   });
 
   it("drafts requests added during a usage limit once it lifts, and tells the person nothing", async () => {
