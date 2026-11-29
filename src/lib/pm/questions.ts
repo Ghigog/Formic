@@ -7,7 +7,7 @@ import { projectFor } from "@/lib/board/project";
 import { repository } from "@/lib/db";
 import { vcs } from "@/lib/vcs";
 import { admitWake, type WakeVerdict } from "./wake-gate";
-import { askedIn, askerOf, firstQuestion, isQuestion } from "@/lib/domain/question";
+import { askedIn, askerOf, firstQuestion, isQuestion, mockupOffered, MOCKUP_OFFER_SENTENCE } from "@/lib/domain/question";
 
 /**
  * The PM and the agents' questions. It does not check every plan and change: the agents are
@@ -31,12 +31,20 @@ const FOR_THE_PERSON = new Set([PM, "The Designer"]);
 /** What wakes the PM: the card, who asked, and what. */
 export function questionPrompt(card: { key: string; title: string }, reason: string): string {
   const asker = askerOf(reason) ?? "An agent";
+  // What a thing looks like is the person's call: the PM never takes or turns down the offer.
+  const mockup = mockupOffered(reason)
+    ? [
+        "",
+        `This question comes with a mockup on offer ("${MOCKUP_OFFER_SENTENCE}"). Never accept or decline that offer for the person, and never say a mockup is not needed: only they can. You may answer the underlying question with answer_question only when the person's own words settle it, and not as a way to skip the mockup. When you put the question to the person, repeat that a mockup is on offer and that they can ask for it.`,
+      ]
+    : [];
   return [
     `[From Formic, not the person] ${asker} on ${card.key} (${card.title}) asked a question, and the card is waiting for an answer:`,
     "",
     askedIn(reason),
     "",
     `Read ${card.key}'s state, its Epic and what the person asked for. If their own words, the PRD, an audit's checks or the design document settle it, answer it now with answer_question (own: true) and tell the person in a line what you answered and why. If only the person can settle it, do not answer: put the question to them in plain words, with your suggested answer and why, and say they can reply here or in the card's chat.`,
+    ...mockup,
   ].join("\n");
 }
 

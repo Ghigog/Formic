@@ -6,6 +6,8 @@ import { useEffect, type FormEvent, type KeyboardEvent } from "react";
 import { cn } from "@/components/ui/cn";
 import { MarkdownLite } from "@/components/ui/markdown-lite";
 import { compact } from "@/components/ui/compact-number";
+import { MockupPreview } from "./mockup-preview";
+import { parseMockupMarker } from "@/lib/domain/mockup";
 import { useCardChat, type CardChatMessageView } from "@/lib/hooks/use-card-chat";
 
 /**
@@ -23,7 +25,7 @@ function tokensLine(m: CardChatMessageView): string | null {
   return `${compact(tokens)} tokens`;
 }
 
-function Message({ m }: { m: CardChatMessageView }) {
+function Message({ m, question }: { m: CardChatMessageView; question?: string | null }) {
   if (m.role === "user") {
     return (
       <div className="flex justify-end">
@@ -42,6 +44,8 @@ function Message({ m }: { m: CardChatMessageView }) {
     );
   }
   if (!m.content) return null;
+  const mockup = m.status === "failed" ? null : parseMockupMarker(m.content);
+  if (mockup) return <MockupPreview key={mockup.attachmentId} {...mockup} question={question} />;
   const used = tokensLine(m);
   return (
     <div
@@ -129,9 +133,12 @@ export function CardChat({
                   onLoad={() => void keepPlace(c.loadEarlier)}
                 />
               )}
-              {c.messages.map((m) => (
-                <Message key={m.id} m={m} />
-              ))}
+              {c.messages.map((m, i) => {
+                // A mockup answers the agent's message just before it.
+                const before = c.messages[i - 1];
+                const question = before?.role === "assistant" && before.status === "done" ? before.content : null;
+                return <Message key={m.id} m={m} question={question} />;
+              })}
             </>
           )}
           {c.error && (
