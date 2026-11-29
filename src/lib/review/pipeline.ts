@@ -3,7 +3,7 @@ import "server-only";
 import { withCardActor } from "@/lib/auth/actor";
 import { attemptsFor, inProcessBudget } from "@/lib/budget/in-process";
 import { applyShowcase, launch, startRun } from "@/lib/agents/pipeline";
-import type { BlockedByFix, FailingCheck, ReviewVerdict } from "@/lib/agents/ports";
+import type { FailingCheck, ReviewVerdict } from "@/lib/agents/ports";
 import type { BoardCard } from "@/lib/domain/entities";
 import { type Checkout, commitAndPush, openCheckout, rebaseOntoTarget } from "@/lib/coder/checkout";
 import { runCoderAgent, stallTicket, taskFor, ticketOrigin } from "@/lib/coder/pipeline";
@@ -17,7 +17,7 @@ import { REVIEW_CEILING, waitedOn } from "@/lib/domain/notice";
 import { violationsInDiff } from "@/lib/domain/scope";
 import { publish } from "@/lib/events/bus";
 import { proposeFollowUps } from "@/lib/assistant/follow-up-messages";
-import { recordFollowUps, requestFix, waitingOnFixReason } from "@/lib/board/follow-ups";
+import { recordFollowUps } from "@/lib/board/follow-ups";
 import { recordRubricFixes } from "@/lib/board/rubric-fixes";
 import { positionForIndex } from "@/lib/ordering";
 import {
@@ -1260,8 +1260,9 @@ async function updateWaiters(projectId: string, prNumber: number): Promise<void>
 }
 
 /**
- * The Reviewer blocked a ticket on a fix of its own (blockOnFix). That fix
- * has merged: bring main into the ticket's branch, which reviews the new head.
+ * A blocked ticket waited on another ticket that has now merged (a fix it
+ * needed, or one raised before the Reviewer fixed red CI in place): bring
+ * main into its branch, which reviews the new head.
  */
 async function reviewAgainAfterFix(projectId: string, merged: TicketDetail, cards: BoardCard[]): Promise<void> {
   for (const card of cards) {
@@ -1304,11 +1305,6 @@ async function updateBehind(projectId: string, merged: TicketDetail, cards: Boar
   }
 }
 
-/** The ticket stops, naming the failing check and the fix it waits on; the fix is asked for as a ticket of its own. */
-export async function blockOnFix(projectId: string, ticket: TicketDetail, fix: BlockedByFix): Promise<void> {
-  const created = await requestFix(projectId, ticket, fix);
-  await stallTicket(projectId, ticket, waitingOnFixReason(fix, created.key), { blocked: true, stalledIn: "in_review" });
-}
 
 /**
  * PROT-08. Once every ticket under an Epic has merged, the Epic is done: it
@@ -1552,14 +1548,6 @@ async function reviewTicket(
     if (verdict.sendBack) {
       // Whatever it edited on the way to deciding this is not pushed.
       await sendBack(projectId, ticket, verdict.sendBack);
-      await run.finish(outcome);
-      return;
-    }
-
-    if (verdict.blockedByFix) {
-      // Not this change's failure: nothing is pushed, and the ticket waits
-      // on a bug ticket of its own instead of going round again.
-      await blockOnFix(projectId, ticket, verdict.blockedByFix);
       await run.finish(outcome);
       return;
     }

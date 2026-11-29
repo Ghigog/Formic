@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { waitingOnReason } from "@/lib/domain/notice";
-import { addFollowUpTicket, answerFollowUp, fixScope, nextTicketKey, recordFollowUps, requestFix, waitingOnFixReason } from "./follow-ups";
+import { addFollowUpTicket, answerFollowUp, nextTicketKey, recordFollowUps } from "./follow-ups";
 import { repository } from "@/lib/db";
 import type { FollowUp } from "@/lib/agents/follow-ups";
 
@@ -216,71 +215,5 @@ describe("addFollowUpTicket", () => {
     const card = await addFollowUpTicket(PROJECT, (await repository().ticketDetail(ticket.id))!, followUp);
     expect(card.key).toBe(`${epic.key}-T2`);
     expect(card.epicId).toBe(epic.id);
-  });
-});
-
-describe("a fix raised from red CI", () => {
-  const fix = {
-    cause: "The nudge is set a moment after the count.",
-    check: "OverlayServiceTest.handleCounts",
-    assertion: "expect(handle.deadlineNudge).toBe(true) (OverlayServiceTest.kt:88)",
-    bug: { title: "Wait for the nudge", story: "The test races the nudge.", scope: ["OverlayServiceTest.kt"] },
-  };
-
-  it("quotes the failing assertion in the bug and in the reason the ticket waits", async () => {
-    const { ticket } = await seed();
-    const detail = (await repository().ticketDetail(ticket.id))!;
-    const card = await requestFix(PROJECT, detail, fix);
-    const bug = (await repository().ticketDetail(card.id))!;
-    expect(bug.description).toContain("Failing assertion: expect(handle.deadlineNudge).toBe(true) (OverlayServiceTest.kt:88)");
-    const reason = waitingOnFixReason(fix, card.key);
-    expect(reason.split("\n")[0]).toBe(waitingOnReason(card.key));
-    expect(reason.split("\n")[1]).toContain(fix.cause);
-    expect(reason.split("\n")[2]).toBe(`Failing assertion: ${fix.assertion}`);
-  });
-
-  it("raises one fix for a failure that blocks two tickets, starts it, and asks the person nothing", async () => {
-    // The same red check blocks every ticket reviewed while it is red. Each
-    // review asked for its own fix: T7, then T8, beside the one already open.
-    const repo = repository();
-    const { epic, ticket } = await seed();
-    const [second] = await repo.createTickets([
-      { epicId: epic.id, key: `${epic.key}-T9`, title: "Another", description: "d", acceptanceCriteria: [], fileScope: ["src/b.ts"], position: 9, dependsOnKeys: [] },
-    ]);
-    const asks = async () => (await repo.assistantMessages(PROJECT)).messages.filter((m) => m.content.includes(fix.check)).length;
-
-    const first = await requestFix(PROJECT, (await repo.ticketDetail(ticket.id))!, fix);
-    // A second review words the bug differently, but quotes the same failing line.
-    const again = await requestFix(PROJECT, (await repo.ticketDetail(second!.id))!, { ...fix, bug: { ...fix.bug, title: "Make the nudge test wait" } });
-
-    expect(again.id).toBe(first.id);
-    expect((await repo.boardCards(PROJECT)).filter((c) => c.workType === "bug" && c.epicId === epic.id)).toHaveLength(1);
-    expect((await repo.cardById(second!.id))!.dependsOn).toContain(first.id);
-    expect(await asks()).toBe(0);
-    expect(["queued", "running"]).toContain((await repo.cardById(first.id))!.status);
-  });
-
-  it("scopes the fix to the failing test's file as well, and says when it is done", async () => {
-    const failing = { ...fix, assertion: "expected 1 to be 3 (src/lib/board/busy-board.test.ts:296)", bug: { ...fix.bug, scope: ["src/lib/db/scoring.ts"] } };
-    expect(fixScope(failing)).toEqual(["src/lib/db/scoring.ts", "src/lib/board/busy-board.test.ts"]);
-    // Already covered by a directory in scope: nothing added. A bare name with no path: nothing guessed.
-    expect(fixScope({ ...failing, bug: { ...failing.bug, scope: ["src/lib/board/"] } })).toEqual(["src/lib/board/"]);
-    expect(fixScope(fix)).toEqual(["OverlayServiceTest.kt"]);
-
-    const { ticket } = await seed();
-    const card = await requestFix(PROJECT, (await repository().ticketDetail(ticket.id))!, failing);
-    const bug = (await repository().ticketDetail(card.id))!;
-    expect(bug.fileScope).toContain("src/lib/board/busy-board.test.ts");
-    expect(bug.acceptanceCriteria[0]).toContain(`${fix.check} passes`);
-  });
-
-  it("raises a new fix once the earlier one for the same failure has merged", async () => {
-    const repo = repository();
-    const { ticket } = await seed();
-    const first = await requestFix(PROJECT, (await repo.ticketDetail(ticket.id))!, fix);
-    await repo.updateTicket(first.id, { status: "merged" });
-
-    const again = await requestFix(PROJECT, (await repo.ticketDetail(ticket.id))!, fix);
-    expect(again.id).not.toBe(first.id);
   });
 });

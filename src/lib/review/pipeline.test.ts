@@ -912,14 +912,15 @@ describe("a review's fix that needs files outside the ticket's scope", () => {
 
 describe("red CI the ticket's change did not cause", () => {
   const NO_USAGE = { model: "stub", tokensIn: 0, tokensOut: 0, costCents: 0 };
-  const fix = {
-    cause: "The date helper broke on a leap day.",
-    check: "dates.test.ts > formats 29 February",
-    assertion: "expect(format(leapDay)).toBe('29 Feb') (dates.test.ts:12)",
-    bug: { title: "Fix leap-day formatting", story: "29 February formats wrongly.", scope: ["src/dates.ts"] },
-  };
 
-  async function seed() {
+  afterEach(() => {
+    setCheckoutFactory(null);
+    resetAgents();
+  });
+
+  it("is fixed in the pull request, with the files it needs, and raises no ticket of its own", async () => {
+    // A test broken outside the change: the ticket cannot merge red, so the
+    // fix belongs in its pull request, not in a second ticket it waits on.
     const repo = repository();
     const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
     const [ticket] = await repo.createTickets([
@@ -928,112 +929,54 @@ describe("red CI the ticket's change did not cause", () => {
     const pull = await vcs.openPullRequest({ headBranch: "t-1", baseBranch: "main", title: "T", body: "" });
     MockVcsClient.setChecks(pull.number, "failure");
     await repo.updateTicket(ticket!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "t-1", attempts: 0 });
+    const commands: string[] = [];
     setCheckoutFactory(async (request) => {
-      const raw = new MemoryWorkspace();
+      const raw: Workspace = Object.create(new MemoryWorkspace(), {
+        changedFiles: { value: async () => ["src/dates.ts"] },
+        exec: { value: async (cmd: string) => (commands.push(cmd), { exitCode: 0, stdout: "abc123\n", stderr: "" }) },
+      });
       return { workspace: scopedWorkspace(raw, request.ticket.fileScope), raw, sandboxId: "sbx", async dispose() {} };
     });
     setAgents({
       reviewer: {
         review: async () => ({
           ok: true,
-          value: { summary: "blocked", detail: "", verifiedWith: null, sendBack: null, blockedByFix: fix },
+          value: { summary: "Fix leap-day formatting, broken outside this change", detail: "", verifiedWith: null, sendBack: null },
           usage: NO_USAGE,
         }),
       },
     } as never);
-    return { ticketId: ticket!.id, epicId: epic.id, prNumber: pull.number };
-  }
 
-  afterEach(() => {
-    setCheckoutFactory(null);
-    resetAgents();
+    await reviewPullRequest(PROJECT, pull.number, (await vcs.pullRequest(pull.number)).headSha);
+
+    expect(await repo.ticketsForEpic(epic.id)).toHaveLength(1);
+    const after = (await repo.ticketDetail(ticket!.id))!;
+    expect(after.status).not.toBe("blocked");
+    expect(after.fileScope).toContain("src/dates.ts");
+    expect(commands.some((c) => c.includes("git push"))).toBe(true);
   });
 
-  it("blocks the ticket on a bug ticket in its Epic and names both on the card", async () => {
-    const { ticketId, epicId, prNumber } = await seed();
-
-    await reviewPullRequest(PROJECT, prNumber, (await vcs.pullRequest(prNumber)).headSha);
-
+  it("reviews a ticket blocked on another ticket again when that one merges", async () => {
     const repo = repository();
-    const after = (await repo.ticketDetail(ticketId))!;
-    const bug = (await repo.ticketsForEpic(epicId)).find((t) => t.id !== ticketId)!;
-    expect(bug.title).toBe("Fix leap-day formatting");
-    expect(bug.workType).toBe("bug");
-    expect(after.status).toBe("blocked");
-    expect(after.blockedReason).toContain(fix.check);
-    expect(after.blockedReason).toContain(bug.key);
-    const card = (await repo.boardCards(PROJECT)).find((c) => c.id === ticketId)!;
-    expect(card.dependsOn).toEqual([bug.id]);
-  });
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const [ticket, fix] = await repo.createTickets([
+      { epicId: epic.id, key: "T-1", title: "T", description: "d", acceptanceCriteria: ["c"], fileScope: ["app"], storyPoints: 3, position: 1, dependsOnKeys: [] },
+      { epicId: epic.id, key: "T-2", title: "Fix", description: "d", acceptanceCriteria: ["c"], fileScope: ["src"], storyPoints: 1, position: 2, dependsOnKeys: [] },
+    ]);
+    const pull = await vcs.openPullRequest({ headBranch: "t-1", baseBranch: "main", title: "T", body: "" });
+    await repo.updateTicket(ticket!.id, { status: "blocked", stalledIn: "in_review", stage: 6, prNumber: pull.number, branchName: "t-1", blockedReason: "Waiting on T-2, then updates from main" });
+    await repo.addDependencies([{ ticketId: ticket!.id, dependsOnTicketId: fix!.id }]);
+    const fixPull = await vcs.openPullRequest({ headBranch: "t-2", baseBranch: "main", title: "Fix", body: "" });
+    await repo.updateTicket(fix!.id, { prNumber: fixPull.number, status: "review", stage: 6 });
+    setAgents({ reviewer: { review: vi.fn(async () => ({ ok: true, value: { summary: "ok", detail: "", verifiedWith: null, sendBack: null }, usage: NO_USAGE })) } } as never);
+    MockVcsClient.setChecks(pull.number, "success");
+    MockVcsClient.behindBase(pull.number);
+    const oldHead = (await vcs.pullRequest(pull.number)).headSha;
 
-  it("starts the fix at once without a Queen too, and asks the person nothing", async () => {
-    const { ticketId, epicId, prNumber } = await seed();
-
-    await reviewPullRequest(PROJECT, prNumber, (await vcs.pullRequest(prNumber)).headSha);
-
-    const bug = (await repository().ticketsForEpic(epicId)).find((t) => t.id !== ticketId)!;
-    expect(["queued", "running"]).toContain(bug.status);
-    const messages = (await repository().assistantMessages(PROJECT)).messages;
-    expect(messages.flatMap((m) => m.proposals ?? [])).toEqual([]);
-  });
-
-  it("starts the fix at once when a Queen is running the Epic", async () => {
-    const { epicId, prNumber } = await seed();
-    await repository().placeQueen(PROJECT, epicId, "epic");
-    // The fix's own coder run starts on its own; stand in for it, held until the end, so the test can wait for it.
-    let finishFix = () => {};
-    const held = new Promise<void>((resolve) => (finishFix = resolve));
-    const implement = vi.fn(async () => {
-      await held;
-      return { ok: false, error: "stopped", usage: NO_USAGE };
-    });
-    setAgents({
-      reviewer: {
-        review: async () => ({
-          ok: true,
-          value: { summary: "blocked", detail: "", verifiedWith: null, sendBack: null, blockedByFix: fix },
-          usage: NO_USAGE,
-        }),
-      },
-      coder: { implement },
-    } as never);
-
-    await reviewPullRequest(PROJECT, prNumber, (await vcs.pullRequest(prNumber)).headSha);
-    await vi.waitFor(() => expect(implement).toHaveBeenCalled());
-
-    const bug = (await repository().ticketsForEpic(epicId)).find((t) => t.title === fix.bug.title)!;
-    expect(["running", "queued"]).toContain(bug.status);
-    // Let the fix's run finish, so chat holds everything it will post before we read it.
-    await settleLaunched();
-    const messages = (await repository().assistantMessages(PROJECT)).messages;
-    // No confirmation to start the fix is asked: with a Queen, requestFix starts it and posts nothing.
-    const asksToStart = messages.some((m) =>
-      m.proposals?.some((p) => {
-        const action = p.action as { type?: string; key?: string };
-        return action.type === "move_card" && action.key === bug.key;
-      }),
-    );
-    expect(asksToStart).toBe(false);
-    finishFix();
-  });
-
-  it("reviews the blocked ticket again when the fix merges", async () => {
-    const { ticketId, epicId, prNumber } = await seed();
-    await reviewPullRequest(PROJECT, prNumber, (await vcs.pullRequest(prNumber)).headSha);
-    const repo = repository();
-    const bug = (await repo.ticketsForEpic(epicId)).find((t) => t.id !== ticketId)!;
-    const bugPull = await vcs.openPullRequest({ headBranch: "t-2", baseBranch: "main", title: "Fix", body: "" });
-    await repo.updateTicket(bug.id, { prNumber: bugPull.number, status: "review", stage: 6 });
-    const reviewed = vi.fn(async () => ({ ok: true, value: { summary: "ok", detail: "", verifiedWith: null, sendBack: null }, usage: NO_USAGE }));
-    setAgents({ reviewer: { review: reviewed } } as never);
-    MockVcsClient.setChecks(prNumber, "success");
-    MockVcsClient.behindBase(prNumber);
-    const oldHead = (await vcs.pullRequest(prNumber)).headSha;
-
-    await markMergedExternally(PROJECT, bugPull.number);
-    await vi.waitFor(async () => expect((await repo.ticketDetail(ticketId))!.status).not.toBe("blocked"));
+    await markMergedExternally(PROJECT, fixPull.number);
+    await vi.waitFor(async () => expect((await repo.ticketDetail(ticket!.id))!.status).not.toBe("blocked"));
     // Main was brought in, so the new head is the one reviewed.
-    expect((await vcs.pullRequest(prNumber)).headSha).not.toBe(oldHead);
+    expect((await vcs.pullRequest(pull.number)).headSha).not.toBe(oldHead);
   });
 });
 

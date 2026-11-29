@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runCoderAgent } from "@/lib/coder/pipeline";
 import { setCheckoutFactory } from "@/lib/coder/checkout";
-import { approve, blockOnFix, markMergedExternally, resetPullRequestSweep, reviewPullRequest } from "@/lib/review/pipeline";
+import { approve, markMergedExternally, resetPullRequestSweep, reviewPullRequest } from "@/lib/review/pipeline";
 import { resetMergeLanes } from "@/lib/review/lane";
 import { settleLaunched, startRun } from "@/lib/agents/pipeline";
 import { savePreset } from "@/lib/agents/presets";
@@ -250,32 +250,40 @@ describe("a busy board", () => {
     expect(chat).not.toMatch(/Re-run .* on GitHub/);
   });
 
-  it("gives two tickets blocked by the same red check one fix between them, starts it, and asks the person nothing", async () => {
+  it("fixes a failure two tickets did not cause inside each of their pull requests, raising no ticket and asking nothing", async () => {
+    // A test broken on main turns every pull request red. Each review fixes
+    // it in its own pull request: neither ticket waits on a third.
     const repo = repository();
     const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
     const base = { epicId: epic.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };
-    const [one, two] = await repo.createTickets([
+    const tickets = await repo.createTickets([
       { ...base, key: "T-1", title: "One", fileScope: ["src/lib/one"], position: 1 },
       { ...base, key: "T-2", title: "Two", fileScope: ["src/lib/two"], position: 2 },
     ]);
-    for (const t of [one, two]) await repo.updateTicket(t!.id, { status: "review", stage: 6 });
-    const fix = {
-      cause: "The test reads the board before the seed lands.",
-      check: "ci / test",
-      assertion: "expected 1 to be 3 (src/lib/board/busy-board.test.ts:296)",
-      bug: { title: "Make the Lv 3 burst test start on an empty board", story: "s", scope: ["src/lib/board/busy-board.test.ts"] },
-    };
+    const pulls = [];
+    for (const [i, t] of tickets.entries()) {
+      const pull = await vcs.openPullRequest({ headBranch: `t-${i + 1}`, baseBranch: "main", title: t.key, body: "" });
+      MockVcsClient.setChecks(pull.number, "failure");
+      await repo.updateTicket(t.id, { status: "review", stage: 6, prNumber: pull.number, branchName: `t-${i + 1}`, attempts: 0 });
+      pulls.push(pull);
+    }
+    const pushes: string[] = [];
+    setCheckoutFactory(async (request) => {
+      const raw: Workspace = Object.create(new MemoryWorkspace(), {
+        changedFiles: { value: async () => ["src/lib/board/broken.test.ts"] },
+        exec: { value: async (cmd: string) => (cmd.includes("git push") && pushes.push(request.ticket.key), { exitCode: 0, stdout: "abc123\n", stderr: "" }) },
+      });
+      return { workspace: scopedWorkspace(raw, request.ticket.fileScope), raw, sandboxId: "sbx", async dispose() {} };
+    });
+    setAgents({ reviewer: { review: async () => ({ ok: true, value: { summary: "fix the test broken on main", detail: "", verifiedWith: null, sendBack: null, followUps: [] }, usage: NO_USAGE }) } } as never);
 
-    await blockOnFix(PROJECT, (await repo.ticketDetail(one!.id))!, fix);
-    await blockOnFix(PROJECT, (await repo.ticketDetail(two!.id))!, { ...fix, bug: { ...fix.bug, title: "Fix the flaky busy-board test" } });
+    for (const pull of pulls) await reviewPullRequest(PROJECT, pull.number, (await vcs.pullRequest(pull.number)).headSha);
 
-    const bugs = (await repo.ticketsForEpic(epic.id)).filter((t) => t.workType === "bug");
-    expect(bugs).toHaveLength(1);
-    for (const t of [one, two]) expect((await repo.cardById(t!.id))!.dependsOn).toEqual([bugs[0]!.id]);
-    // No Queen on this Epic: the fix starts anyway, since both tickets need it.
-    expect(["queued", "running"]).toContain((await repo.cardById(bugs[0]!.id))!.status);
+    expect(await repo.ticketsForEpic(epic.id)).toHaveLength(2);
+    expect([...new Set(pushes)].sort()).toEqual(["T-1", "T-2"]);
+    const cards = await repo.boardCards(PROJECT);
+    expect(cards.filter((c) => c.epicId === epic.id && c.status === "blocked")).toEqual([]);
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
-    expect((await repo.assistantMessages(PROJECT)).messages.filter((m) => m.content.includes(fix.check))).toEqual([]);
   });
 
   it("drafts requests added during a usage limit once it lifts, and tells the person nothing", async () => {

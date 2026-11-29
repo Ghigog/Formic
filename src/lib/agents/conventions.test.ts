@@ -4,6 +4,7 @@ import {
   ALREADY_DONE_RULE,
   DESIGN_RULE,
   PRODUCT_BRIEF,
+  REVIEWER_BLOCKED_RULE,
   REVIEWER_BRIEF,
   SHARED_CODE_RULE,
   ENGINEERING_PRACTICES,
@@ -308,6 +309,12 @@ describe("craft", () => {
     expect(REVIEWER_BRIEF).toContain("An existing assertion removed or loosened");
     expect(REVIEWER_BRIEF).toContain("the shared code is the reference");
     expect(REVIEWER_BRIEF).toContain("Never edit both sides");
+  });
+
+  it("has the Reviewer fix red CI in the pull request, whoever caused it, rather than raise a ticket", () => {
+    expect(REVIEWER_BLOCKED_RULE).toContain("is yours to fix here, whoever's it is");
+    expect(REVIEWER_BLOCKED_RULE).not.toContain("blocked_by_fix");
+    expect(withCodingRules("x", "reviewer")).toContain(REVIEWER_BLOCKED_RULE);
   });
 
   it("has every coding agent check what shared code does before a test asserts it", () => {
