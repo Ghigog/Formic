@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runCoderAgent } from "@/lib/coder/pipeline";
 import { setCheckoutFactory } from "@/lib/coder/checkout";
-import { approve, markMergedExternally, resetPullRequestSweep, reviewPullRequest } from "@/lib/review/pipeline";
+import { approve, blockOnFix, markMergedExternally, resetPullRequestSweep, reviewPullRequest } from "@/lib/review/pipeline";
 import { resetMergeLanes } from "@/lib/review/lane";
 import { settleLaunched, startRun } from "@/lib/agents/pipeline";
 import { savePreset } from "@/lib/agents/presets";
@@ -248,6 +248,32 @@ describe("a busy board", () => {
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
     const chat = (await repo.cardChatMessages(approved!.id)).messages.map((m) => m.content).join("\n");
     expect(chat).not.toMatch(/Re-run .* on GitHub/);
+  });
+
+  it("gives two tickets blocked by the same red check one fix between them, and asks about it once", async () => {
+    const repo = repository();
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const base = { epicId: epic.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };
+    const [one, two] = await repo.createTickets([
+      { ...base, key: "T-1", title: "One", fileScope: ["src/lib/one"], position: 1 },
+      { ...base, key: "T-2", title: "Two", fileScope: ["src/lib/two"], position: 2 },
+    ]);
+    for (const t of [one, two]) await repo.updateTicket(t!.id, { status: "review", stage: 6 });
+    const fix = {
+      cause: "The test reads the board before the seed lands.",
+      check: "ci / test",
+      assertion: "expected 1 to be 3 (src/lib/board/busy-board.test.ts:296)",
+      bug: { title: "Make the Lv 3 burst test start on an empty board", story: "s", scope: ["src/lib/board/busy-board.test.ts"] },
+    };
+
+    await blockOnFix(PROJECT, (await repo.ticketDetail(one!.id))!, fix);
+    await blockOnFix(PROJECT, (await repo.ticketDetail(two!.id))!, { ...fix, bug: { ...fix.bug, title: "Fix the flaky busy-board test" } });
+
+    const bugs = (await repo.ticketsForEpic(epic.id)).filter((t) => t.workType === "bug");
+    expect(bugs).toHaveLength(1);
+    for (const t of [one, two]) expect((await repo.cardById(t!.id))!.dependsOn).toEqual([bugs[0]!.id]);
+    const asks = (await repo.assistantMessages(PROJECT)).messages.filter((m) => m.content.includes(fix.check));
+    expect(asks).toHaveLength(1);
   });
 
   it("drafts requests added during a usage limit once it lifts, and tells the person nothing", async () => {

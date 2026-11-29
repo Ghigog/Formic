@@ -224,4 +224,34 @@ describe("a fix raised from red CI", () => {
     expect(reason.split("\n")[1]).toContain(fix.cause);
     expect(reason.split("\n")[2]).toBe(`Failing assertion: ${fix.assertion}`);
   });
+
+  it("raises one fix for a failure that blocks two tickets, and asks the person once", async () => {
+    // The same red check blocks every ticket reviewed while it is red. Each
+    // review asked for its own fix: T7, then T8, beside the one already open.
+    const repo = repository();
+    const { epic, ticket } = await seed();
+    const [second] = await repo.createTickets([
+      { epicId: epic.id, key: `${epic.key}-T9`, title: "Another", description: "d", acceptanceCriteria: [], fileScope: ["src/b.ts"], position: 9, dependsOnKeys: [] },
+    ]);
+    const asks = async () => (await repo.assistantMessages(PROJECT)).messages.filter((m) => m.content.includes(fix.check)).length;
+
+    const first = await requestFix(PROJECT, (await repo.ticketDetail(ticket.id))!, fix);
+    // A second review words the bug differently, but quotes the same failing line.
+    const again = await requestFix(PROJECT, (await repo.ticketDetail(second!.id))!, { ...fix, bug: { ...fix.bug, title: "Make the nudge test wait" } });
+
+    expect(again.id).toBe(first.id);
+    expect((await repo.boardCards(PROJECT)).filter((c) => c.workType === "bug" && c.epicId === epic.id)).toHaveLength(1);
+    expect((await repo.cardById(second!.id))!.dependsOn).toContain(first.id);
+    expect(await asks()).toBe(1);
+  });
+
+  it("raises a new fix once the earlier one for the same failure has merged", async () => {
+    const repo = repository();
+    const { ticket } = await seed();
+    const first = await requestFix(PROJECT, (await repo.ticketDetail(ticket.id))!, fix);
+    await repo.updateTicket(first.id, { status: "merged" });
+
+    const again = await requestFix(PROJECT, (await repo.ticketDetail(ticket.id))!, fix);
+    expect(again.id).not.toBe(first.id);
+  });
 });

@@ -165,6 +165,18 @@ export function waitingOnFixReason(fix: BlockedByFix, key: string): string {
  */
 export async function requestFix(projectId: string, source: TicketDetail, fix: BlockedByFix): Promise<BoardCard> {
   const repo = repository();
+  // The same red check blocks every ticket reviewed while it is red, and each
+  // review asked for a fix of its own: two "fix the flaky test" tickets on
+  // one board, beside the one already open for it. One fix is enough; the
+  // ticket waits on that one, and the person is not asked about it again.
+  const open = await openFixFor(projectId, fix, source.id);
+  if (open) {
+    const sourceCard = await repo.cardById(source.id);
+    if (!sourceCard?.dependsOn.includes(open.id)) {
+      await repo.addDependencies([{ ticketId: source.id, dependsOnTicketId: open.id }]);
+    }
+    return open;
+  }
   const epic = await repo.cardById(source.epicId);
   const realEpic = epic && !epic.standalone ? epic : null;
   const siblings = await repo.ticketsForEpic(source.epicId);
@@ -212,4 +224,33 @@ export async function requestFix(projectId: string, source: TicketDetail, fix: B
     });
   }
   return card;
+}
+
+/**
+ * An open ticket that already fixes this failure: a bug with the same title,
+ * one quoting the same failing assertion, or one raised for the same check
+ * over files that overlap. Merged and archived tickets do not count.
+ */
+export async function openFixFor(projectId: string, fix: BlockedByFix, exceptId?: string): Promise<BoardCard | null> {
+  const repo = repository();
+  const title = norm(fix.bug.title);
+  const assertion = norm(fix.assertion);
+  const check = fix.check.trim();
+  const candidates = (await repo.boardCards(projectId)).filter(
+    (c) => c.kind === "ticket" && c.id !== exceptId && c.status !== "merged" && !c.archived,
+  );
+  for (const card of candidates) {
+    if (norm(card.title) === title) return card;
+    const detail = await repo.ticketDetail(card.id);
+    if (!detail) continue;
+    const text = norm(detail.description);
+    if (assertion && text.includes(`failing assertion: ${assertion}`)) return card;
+    const overlaps = detail.fileScope.some((f) => fix.bug.scope.some((g) => f === g || f.startsWith(`${g}/`) || g.startsWith(`${f}/`)));
+    if (check && detail.description.includes(check) && overlaps) return card;
+  }
+  return null;
+}
+
+function norm(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
 }
