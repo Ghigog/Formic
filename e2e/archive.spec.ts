@@ -3,7 +3,7 @@ import { card, columnOf, dragTo, gotoBoard, idForKey } from "./board";
 
 /**
  * Archiving and restoring, against the memory store the whole run shares.
- * PROT-04 (in review, no active run) and EPIC-01 with PROT-01 and PROT-02 are
+ * PROT-04 (in review, no active run) and EPIC-1 with PROT-01 and PROT-02 are
  * used by no other spec, so archiving them takes nothing from specs that run
  * later; each test restores what it archived.
  */
@@ -74,14 +74,14 @@ test("a ticket archived from its drawer comes back from the Archived view, after
 
 test("restoring an Epic brings back its tickets, but not one archived on its own", async ({ page }) => {
   await gotoBoard(page);
-  const epic = await idForKey(page, "EPIC-01");
+  const epic = await idForKey(page, "EPIC-1");
   const first = await idForKey(page, "PROT-01");
   const second = await idForKey(page, "PROT-02");
   await archiveFromDrawer(page, second);
   await archiveFromDrawer(page, epic, "Epic detail");
   await expect(card(page, first)).toHaveCount(0);
 
-  await restoreFromArchive(page, "EPIC-01");
+  await restoreFromArchive(page, "EPIC-1");
   for (const where of ["before", "after a reload"]) {
     if (where !== "before") await page.reload();
     await expect(card(page, epic), where).toBeVisible();
