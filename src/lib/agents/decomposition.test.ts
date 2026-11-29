@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ticketSpecSchema, toDraftTicket } from "./decomposition";
+import { checkDecomposition, ticketSpecSchema, toDraftTicket } from "./decomposition";
 
 const base = {
   key: "T-1",
@@ -38,5 +38,17 @@ describe("moveOnly", () => {
   it("defaults to false and is carried onto the draft when true", () => {
     expect(toDraftTicket(ticketSpecSchema.parse({ ...base, type: "task" })).moveOnly).toBeUndefined();
     expect(toDraftTicket(ticketSpecSchema.parse({ ...base, type: "task", moveOnly: true })).moveOnly).toBe(true);
+  });
+});
+
+describe("checkDecomposition mockup", () => {
+  const mockup = { fidelity: "lo-fi", html: "<p>hi</p>" };
+  it("passes a mockup through beside the tickets and questions", () => {
+    const r = checkDecomposition({ tickets: [{ ...base, type: "task" }], mockup });
+    expect(r.ok && r.mockup).toEqual(mockup);
+  });
+  it("parses output without one as before", () => {
+    const r = checkDecomposition({ tickets: [{ ...base, type: "task" }] });
+    expect(r.ok && "mockup" in r).toBe(false);
   });
 });

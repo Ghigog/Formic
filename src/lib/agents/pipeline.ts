@@ -16,7 +16,10 @@ import type {
 } from "./ports";
 import { budgetTokens } from "./ports";
 import { repository } from "@/lib/db";
-import { isQuestion, questionMessage, questionReason, type AgentQuestion } from "@/lib/domain/question";
+import { mockupAccepted, isQuestion, markMockupShown, questionMessage, questionReason, type AgentQuestion } from "@/lib/domain/question";
+import { mockupMarker, type Mockup } from "@/lib/domain/mockup";
+import type { MockupRequest } from "./prompts";
+import { vcs } from "@/lib/vcs";
 import { mergePlan, planRole } from "@/lib/agents/plan";
 import type { AttachmentRef } from "@/lib/db/repository";
 import { publish } from "@/lib/events/bus";
@@ -237,10 +240,20 @@ export async function applyPrd(
   byHuman = false,
   questions: readonly AgentQuestion[] = [],
   title?: string,
+  mockup?: Mockup,
 ): Promise<void> {
   const repo = repository();
   // Only the agent names the Epic; a person's edit leaves the title alone.
   const agentTitle = byHuman ? undefined : title;
+  if (mockup && !byHuman) {
+    // A picture is never left unanswered: the PRD is a draft, the mockup is
+    // shown, and the Epic waits on the question again.
+    // Saving the PRD clears the stall, so the question it waited on is read first.
+    const waiting = (await repo.cardById(epicId))?.blockedReason;
+    await repo.setEpicPrd(epicId, prd, false, agentTitle);
+    await showMockup(projectId, epicId, mockup, "The Product Agent", questions, { stalledIn: "backlog", stage: 2 }, waiting);
+    return;
+  }
   if (questions.length > 0) {
     // A draft: the person sees the agent's thinking, and the Epic waits for
     // the answer before anything is broken down from it.
@@ -281,6 +294,72 @@ export async function applyPrd(
   });
 
   if (queued) launch(() => decomposeEpic(projectId, epicId), `architect agent for ${before.key}`);
+}
+
+/**
+ * An agent built the mockup the person accepted. It is kept as an HTML
+ * attachment on the Epic and shown in its chat by a marker message; no file
+ * or branch of the repository is touched. The Epic then waits on the
+ * question again, its offer marked taken so it is never made twice. The
+ * question is the agent's own when it asked one, else the one the Epic was
+ * already waiting on, else a plain check that the picture is what they meant.
+ */
+export async function showMockup(
+  projectId: string,
+  epicId: string,
+  mockup: Mockup,
+  asker: string,
+  questions: readonly AgentQuestion[],
+  where: { stalledIn: "backlog" | "todo"; stage: number },
+  /** The reason the Epic was waiting with, when it has been cleared since; read from the card otherwise. */
+  waitingOn?: string | null,
+): Promise<void> {
+  const repo = repository();
+  const bytes = new TextEncoder().encode(mockup.html);
+  const attachment = await repo.createAttachment({
+    projectId,
+    epicId,
+    filename: `mockup-${mockup.fidelity}.html`,
+    mimeType: "text/html",
+    kind: "file",
+    size: bytes.byteLength,
+    bytes,
+  });
+  await repo.addCardChatMessage({
+    projectId,
+    cardKind: "epic",
+    cardId: epicId,
+    role: "assistant",
+    content: mockupMarker(attachment.id, mockup.fidelity),
+  });
+  const waiting = waitingOn ?? (await repo.cardById(epicId))?.blockedReason;
+  const reason = questions.length
+    ? questionReason(asker, questions)
+    : isQuestion(waiting)
+      ? waiting!
+      : questionReason(asker, [{ question: "Is this what you had in mind?", why: "The mockup is the picture of it." }]);
+  await stallEpic(projectId, epicId, markMockupShown(reason, attachment.id, mockup.fidelity), {
+    blocked: true,
+    ...where,
+  });
+}
+
+/**
+ * What an API agent needs to build the mockup the person accepted: the
+ * project's design document, read from the repository. A CLI agent has the
+ * checkout and needs only the rule. Null when the latest note does not ask for one.
+ */
+export async function mockupRequestFor(projectId: string, epicId: string): Promise<MockupRequest | undefined> {
+  const notes = await epicNoteTexts(projectId, epicId);
+  if (!mockupAccepted(notes.at(-1))) return undefined;
+  try {
+    const project = await projectFor(projectId);
+    const { repoToken } = await credentialsForProject(project);
+    const designDoc = repoToken ? await vcs(project.repoFullName, repoToken).readFile("design/DESIGN.md", project.baseBranch) : null;
+    return { designDoc };
+  } catch {
+    return { designDoc: null };
+  }
 }
 
 /**
@@ -687,11 +766,12 @@ async function draftPrd(
     epicId,
     rawRequest: withEpicNotes(rawRequest, await epicNoteTexts(projectId, epicId)),
     attachments: await attachmentsFor({ epicId }),
+    mockupRequest: await mockupRequestFor(projectId, epicId),
   });
 
   if (outcome.ok) {
     if (outcome.value.kind === "prd") {
-      await applyPrd(projectId, epicId, outcome.value.prd, false, outcome.value.questions, outcome.value.title);
+      await applyPrd(projectId, epicId, outcome.value.prd, false, outcome.value.questions, outcome.value.title, outcome.value.mockup);
     } else {
       await applyReroute(projectId, {
         from: "backlog",
@@ -745,9 +825,12 @@ export async function runArchitectAgent(
     instructions: guidance?.instructions,
     request: (await repository().epicDetail(epicId))?.rawRequest,
     maxAttempts: await attemptsFor((await projectFor(projectId)).ownerId, "decomposition"),
+    mockupRequest: await mockupRequestFor(projectId, epicId),
   });
 
-  if (outcome.ok && outcome.questions?.length) {
+  if (outcome.ok && outcome.mockup) {
+    await showMockup(projectId, epicId, outcome.mockup, "The Architect Agent", outcome.questions ?? [], { stalledIn: "todo", stage: 3 });
+  } else if (outcome.ok && outcome.questions?.length) {
     await stallEpic(projectId, epicId, questionReason("The Architect Agent", outcome.questions), {
       blocked: true,
       stalledIn: "todo",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyNotice } from "./notice";
-import { questionMessage, questionNotice, answerNote, isQuestion, MAX_QUESTIONS, questionReason, questionsFromSummary } from "./question";
+import { acceptsMockupOffer, mockupAccepted, askedIn, mockupOffered, mockupShown, questionMessage, questionNotice, answerNote, isQuestion, MAX_QUESTIONS, questionReason, questionsFromSummary } from "./question";
 
 describe("a question for the person", () => {
   const one = { question: "Should the bell hang from a string?", why: "It sets how it rings." };
@@ -63,5 +63,54 @@ describe("a question's notice and chat message", () => {
     expect(questionMessage(reason)).toContain("The Product Agent");
     expect(questionMessage(reason)).toContain("Silver or gold?");
     expect(questionMessage(reason)).toContain("Why: It sets the unlock.");
+  });
+});
+
+describe("a mockup offer on a question", () => {
+  const plain = { question: "Where does the bell go?", why: "It sets the layout." };
+  const offered = { ...plain, mockupOffer: true };
+
+  it("round-trips through the reason and ends the chat message with the offer once", () => {
+    const reason = questionReason("The Product Agent", [offered]);
+    expect(mockupOffered(reason)).toBe(true);
+    expect(reason).toContain("\n   Mockup: offered");
+    const message = questionMessage(reason);
+    expect(message.endsWith("If you want, I can create a mockup for you.")).toBe(true);
+    expect(message.split("If you want, I can create a mockup for you.")).toHaveLength(2);
+  });
+
+  it("keeps the mockup line out of what the agent reads back", () => {
+    expect(askedIn(questionReason("A", [offered]))).toBe(askedIn(questionReason("A", [plain])));
+  });
+
+  it("reads a reason without the flag as before", () => {
+    const reason = questionReason("The Product Agent", [plain, { ...plain, mockupOffer: false }]);
+    expect(mockupOffered(reason)).toBe(false);
+    expect(mockupShown(reason)).toBeNull();
+    expect(reason).not.toContain("Mockup");
+    expect(questionMessage(reason)).not.toContain("mockup");
+  });
+
+  it("reads a shown mockup", () => {
+    const reason = `${questionReason("A", [plain])}\n   Mockup: shown att_1 hi-fi`;
+    expect(mockupShown(reason)).toEqual({ attachmentId: "att_1", fidelity: "hi-fi" });
+    expect(mockupOffered(reason)).toBe(false);
+    expect(askedIn(reason)).not.toContain("Mockup");
+  });
+});
+
+describe("a reply to a mockup offer", () => {
+  const plain = { question: "Where does the bell go?", why: "It sets the layout." };
+
+  it("accepts a yes, and not a no or a different answer", () => {
+    for (const yes of ["yes", "Yes please", "sure, go ahead", "yeah"]) expect(acceptsMockupOffer(yes)).toBe(true);
+    for (const no of ["no", "no thanks", "top right", "I don't want a mockup"]) expect(acceptsMockupOffer(no)).toBe(false);
+  });
+
+  it("marks the answer note only when the question was offered and the reply accepts", () => {
+    const offered = questionReason("A", [{ ...plain, mockupOffer: true }]);
+    expect(mockupAccepted(answerNote(offered, "yes"))).toBe(true);
+    expect(mockupAccepted(answerNote(offered, "top right"))).toBe(false);
+    expect(mockupAccepted(answerNote(questionReason("A", [plain]), "yes"))).toBe(false);
   });
 });
