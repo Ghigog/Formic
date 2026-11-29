@@ -94,3 +94,46 @@ describe("Earlier messages", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Nope.");
   });
 });
+
+describe("CardChat mockup preview", () => {
+  const withMarker = () =>
+    vi.mocked(useCardChat).mockImplementation(
+      () =>
+        ({
+          ...base(),
+          messages: [
+            { id: "1", role: "assistant", content: "Do you want the board as columns?", status: "done" },
+            { id: "2", role: "assistant", content: "[mockup:att_9 hi-fi]", status: "done" },
+          ],
+        }) as never,
+    );
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<p>hi</p>")));
+  });
+
+  it("frames the mockup in an empty sandbox with its label and the question", async () => {
+    withMarker();
+    const { container } = render(<CardChat kind="epic" cardId="e1" agentLabel="Product" />);
+    expect(await screen.findByText("Mockup · hi-fi")).toBeInTheDocument();
+    expect(screen.getByText("Question")).toBeInTheDocument();
+    const frame = container.querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("srcdoc")).toBe("<p>hi</p>");
+    expect(fetch).toHaveBeenCalledWith("/api/attachments/att_9");
+    expect(screen.getAllByText("Do you want the board as columns?").length).toBeGreaterThan(1);
+  });
+
+  it("opens full size and closes with the button or Escape", async () => {
+    withMarker();
+    render(<CardChat kind="epic" cardId="e1" agentLabel="Product" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open the mockup full size" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(document.querySelectorAll("iframe")).toHaveLength(2);
+    expect(document.querySelectorAll('iframe[sandbox=""]')).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open the mockup full size" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
