@@ -16,6 +16,10 @@ export const MAX_QUESTIONS = 3;
 export const agentQuestionSchema = z.object({
   question: z.string().min(1).describe("The question, in plain words the person can answer in a sentence."),
   why: z.string().describe("Why the answer changes what gets built, in one short line."),
+  mockupOffer: z
+    .boolean()
+    .optional()
+    .describe("Only for a visual question where a picture would change the answer. Default false."),
 });
 export type AgentQuestion = z.infer<typeof agentQuestionSchema>;
 
@@ -29,6 +33,25 @@ export const productQuestions = z
 /** The first line of a question's reason. The rest of the reason is the detail. */
 const QUESTION_LINE = "Question: ";
 
+/** The reason line of a question whose mockup is on offer, and the start of every mockup line. */
+const MOCKUP_OFFERED = "   Mockup: offered";
+const MOCKUP_LINE = /^\s*Mockup:/;
+const MOCKUP_SHOWN = /^\s*Mockup: shown (\S+) (lo-fi|hi-fi)\s*$/m;
+
+/** The sentence that ends an offered question in the chat. */
+export const MOCKUP_OFFER_SENTENCE = "If you want, I can create a mockup for you.";
+
+/** Whether the reason carries an open mockup offer. */
+export function mockupOffered(reason: string | null | undefined): boolean {
+  return !!reason && /^\s*Mockup: offered\s*$/m.test(reason);
+}
+
+/** The mockup already shown for the reason's question, or null. */
+export function mockupShown(reason: string | null | undefined): { attachmentId: string; fidelity: "lo-fi" | "hi-fi" } | null {
+  const m = reason ? MOCKUP_SHOWN.exec(reason) : null;
+  return m ? { attachmentId: m[1]!, fidelity: m[2] as "lo-fi" | "hi-fi" } : null;
+}
+
 /** The stalled card's reason for one agent's questions. */
 export function questionReason(asker: string, questions: readonly AgentQuestion[]): string {
   const asked = questions.slice(0, MAX_QUESTIONS).filter((q) => q.question.trim());
@@ -38,7 +61,7 @@ export function questionReason(asker: string, questions: readonly AgentQuestion[
     `${QUESTION_LINE}${first!.question.trim()}`,
     `${asker} is waiting for your answer. Reply in this card's chat and the work carries on with it.`,
     "",
-    ...asked.map((q, i) => `${asked.length > 1 ? `${i + 1}. ` : ""}${q.question.trim()}${q.why.trim() ? `\n   Why: ${q.why.trim()}` : ""}`),
+    ...asked.map((q, i) => `${asked.length > 1 ? `${i + 1}. ` : ""}${q.question.trim()}${q.why.trim() ? `\n   Why: ${q.why.trim()}` : ""}${q.mockupOffer ? `\n${MOCKUP_OFFERED}` : ""}`),
   ].join("\n");
 }
 
@@ -85,7 +108,11 @@ export function firstQuestion(reason: string): string {
 /** The questions a reason asks, as written, for briefing the agent with the answer. */
 export function askedIn(reason: string): string {
   const lines = reason.split("\n");
-  const list = lines.slice(3).join("\n").trim();
+  const list = lines
+    .slice(3)
+    .filter((l) => !MOCKUP_LINE.test(l))
+    .join("\n")
+    .trim();
   return list || lines[0]!.slice(QUESTION_LINE.length).trim();
 }
 
@@ -104,7 +131,7 @@ export function answerNote(reason: string, answer: string): string {
 /** What an asking agent says in the card's chat: the questions in full, so they are read there and not in the warning. */
 export function questionMessage(reason: string): string {
   const asker = askerOf(reason);
-  return `${asker ? `**${asker}** has a question for you:` : "A question for you:"}\n\n${askedIn(reason)}`;
+  return `${asker ? `**${asker}** has a question for you:` : "A question for you:"}\n\n${askedIn(reason)}${mockupOffered(reason) ? `\n\n${MOCKUP_OFFER_SENTENCE}` : ""}`;
 }
 
 /** What the warning says of a question: that one is waiting and who asks, never the question itself (that is in the chat). */
