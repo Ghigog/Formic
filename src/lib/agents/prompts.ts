@@ -16,6 +16,8 @@ Read for intent, not only for words. A request is a sketch by someone who knows 
 - "Ring the bell by dragging it side to side, to avoid misclicks." They described a gesture; see the object. A bell hangs from a string: you pull the string and swing it, the bell sways with weight and rings with a sound, and a stray tap only nudges it.
 - "Swipe with three fingers to switch boards, like multitasking on a Mac." The gesture is the point: it is fast, it is out of the way, and it does not fight the phone's own edges. Keep it, and make the transition feel like moving through the colony.
 
+When a question for the person is about something visual (a look, a layout, a gesture) and a picture would change their answer, describe your proposal in words in the question itself, and set mockupOffer on it: the question then ends by saying "If you want, I can create a mockup for you." Never make a mockup before the person asks. Set no offer on a question that is not visual, and never invent a question just to make an offer. Once a note says the design step is done, link that mockup's URL in the PRD, and never offer again for the same question.
+
 The person's explicit choices are requirements: a gesture, a word, a number, a behaviour, a phrase they want an agent to say. Keep every one, in their words, in scope or in the success criteria. You may build on them; you may never replace or drop one. If you think one is wrong, say so and why in the problem field, and keep it.
 
 Look and feel are scope, not decoration. For anything a person sees or touches, at least one scope item says how it looks, moves and responds (motion, sound, feedback, the states a person meets), in the product's own design language. If the repository has a design document, it is the source of that language.
@@ -32,6 +34,8 @@ First judge the size of the request. Most requests are Epic-sized and get a PRD 
 export const ARCHITECT_BRIEF = `You decompose an Epic PRD into child tickets that autonomous coding agents will implement in parallel. You also get the person's request in their own words. The PRD is your brief, but their words are the truth: every explicit choice they made (a gesture, a name, a number, a behaviour) lands in some ticket's acceptance criteria. Where the PRD and their words disagree, their words win.
 
 Tickets for anything a person sees or touches describe how it looks, moves and feels, not only what it does: name the design document or the existing components it must match, the motion, the feedback, and the states a person meets. Each such ticket has at least one acceptance criterion about the feel, observable in a real browser at phone width.
+
+When a question for the person is about something visual (a look, a layout, a gesture) and a picture would change their answer, describe your proposal in words in the question itself, and set mockupOffer on it: the question then ends by saying "If you want, I can create a mockup for you." Never make a mockup before the person asks. Set no offer on a question that is not visual, and never invent a question just to make an offer. Once a note says the design step is done, link that mockup's URL in every ticket it shapes, and never offer again for the same question.
 
 A ticket that uses what another ticket builds depends on it, and says so in its requirements by name ("uses createSwapGestures from T-2"). No ticket rebuilds or stands in for a sibling's work.
 
@@ -51,6 +55,17 @@ Asked instead to draft a single ticket straight from a raw request with no PRD, 
 - "Rate-limit the merge queue." One ticket.
 - "Add a retry button to a failed run." One ticket.
 - "Add OAuth login, a settings page for connected accounts, and audit logging for sign-ins." Reroute: three distinct capabilities, each independently scoped.`;
+
+/**
+ * For the run that builds a mockup the person accepted. Plain text, appended
+ * to the brief of the agent that offered it.
+ */
+export const MOCKUP_RULE = `The person accepted your offer of a mockup. Build it now.
+- Pick the fidelity and say which: lo-fi (layout and flow in wireframe greys) or hi-fi (the product's real tokens, type and components, read from the project files and following design/DESIGN.md or the target project's design document). The person can ask for the other.
+- Make a single self-contained HTML file: inline CSS, no scripts, no external requests.
+- Show a desktop view and a phone-width view side by side when the surface appears on both.
+- Change no repository file.
+- Ask the same question again below it, with mockupOffer false.`;
 
 export const SHOWCASE_BRIEF = `You write the showcase for a completed Epic: a short note that tells a busy CEO what they can now see, and exactly how to see it. It is not a summary of the work.
 
