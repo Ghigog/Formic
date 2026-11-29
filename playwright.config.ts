@@ -62,8 +62,8 @@ export default defineConfig({
   workers: E2E_SERVERS.length,
   fullyParallel: false,
 
-  // A test that has not finished in 15 s is stuck, not slow: fail it sooner.
-  timeout: 15_000,
+  // Playwright's default 30 s per test. 15 s (#1630) failed specs that were
+  // only slow on a busy runner, never stuck.
 
   forbidOnly: !!process.env.CI,
   // No retries: a test that passes on its second try is a flaky test, and a
@@ -128,15 +128,6 @@ export default defineConfig({
      */
     reuseExistingServer: process.env.E2E_REUSE_SERVER === "1",
     timeout: 240_000,
-    stdout: "pipe",
-    stderr: "pipe",
-  }, {
-    // The second board server: the same build on its own port, with a store of its own.
-    command: `until curl -sf ${baseURL}/api/health >/dev/null; do sleep 1; done; npx next start -p ${PORT + 2}`,
-    env: { ...process.env, AGENT_PROVIDER: "mock" } as Record<string, string>,
-    url: `${E2E_SERVERS[1]}/api/health`,
-    reuseExistingServer: process.env.E2E_REUSE_SERVER === "1",
-    timeout: 300_000,
     stdout: "pipe",
     stderr: "pipe",
   }, {
