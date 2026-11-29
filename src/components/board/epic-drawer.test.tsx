@@ -77,6 +77,21 @@ function open(
 }
 
 describe("EpicDrawer", () => {
+  it("looks again when the board sees the Epic stall after it opened", async () => {
+    const asking = { ...epic, status: "blocked" as const, stalledIn: "backlog" as const, stage: 2, blockedReason: questionReason("The Product Agent", [{ question: "Who sees this?", why: "Access." }]) };
+    let body = detail();
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input.toString();
+      return url.includes("/api/attachments") ? Response.json({ attachments: [] }) : Response.json(body);
+    }));
+    const { rerender } = render(<EpicDrawer epicId="e-1" onClose={() => {}} stateKey="specified" />);
+    await screen.findByRole("dialog", { name: "Epic detail" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    body = detail({ epic: asking });
+    rerender(<EpicDrawer epicId="e-1" onClose={() => {}} stateKey="blocked" />);
+    expect(await screen.findByRole("alert")).toHaveAttribute("data-severity", "question");
+  });
+
   describe("stopping its agent", () => {
     it("offers Stop agent while an agent is on the Epic, and stops it", async () => {
       const onChanged = vi.fn();

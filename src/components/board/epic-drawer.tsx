@@ -59,6 +59,7 @@ export function EpicDrawer({
   onOpenTicket,
   streamingPrd,
   onChanged,
+  stateKey,
 }: {
   epicId: string | null;
   onClose: () => void;
@@ -68,6 +69,8 @@ export function EpicDrawer({
   streamingPrd?: string;
   /** The Epic was archived: the board should look again. */
   onChanged?: () => void;
+  /** Changes when the board sees the Epic stop, start or finish, so the drawer looks again. */
+  stateKey?: string;
 }) {
   const [detail, setDetail] = useState<EpicDetail | null>(null);
   const [failed, setFailed] = useState(false);
@@ -110,7 +113,7 @@ export function EpicDrawer({
   const prdWritten = streamingPrd === "";
   useEffect(() => {
     void load();
-  }, [load, prdWritten]);
+  }, [load, prdWritten, stateKey]);
 
   // While an agent works on it, look again now and then: its answer may
   // come from GitHub Actions, which streams nothing here.
