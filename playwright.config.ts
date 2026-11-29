@@ -45,6 +45,15 @@ const storageState = {
   })),
 };
 
+/**
+ * Each server's database. CI gives each server a fresh Postgres database, so
+ * the suite runs on the store production runs. Unset, a server keeps its
+ * board in memory.
+ */
+function database(url: string | undefined): Record<string, string> {
+  return url ? { DATABASE_URL: url } : {};
+}
+
 export default defineConfig({
   testDir: "./e2e",
   outputDir: "./e2e/.results",
@@ -115,7 +124,7 @@ export default defineConfig({
      * Without this the suite's columns have no agent and every pipeline test
      * would stall instead of running.
      */
-    env: { ...process.env, AGENT_PROVIDER: "mock" } as Record<string, string>,
+    env: { ...process.env, AGENT_PROVIDER: "mock", ...database(process.env.E2E_DATABASE_URL) } as Record<string, string>,
     url: `${baseURL}/api/health`,
     /*
      * A fresh server, and therefore a fresh in-memory store, for every run.
@@ -143,6 +152,7 @@ export default defineConfig({
       FORMIC_URL: accountsURL,
       FORMIC_SECRET: "e2e-accounts-secret-at-least-32-bytes",
       FORMIC_ALLOWED_USERS: "",
+      ...database(process.env.E2E_ACCOUNTS_DATABASE_URL),
     } as Record<string, string>,
     url: `${accountsURL}/api/health`,
     reuseExistingServer: process.env.E2E_REUSE_SERVER === "1",
