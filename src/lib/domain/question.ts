@@ -46,6 +46,22 @@ export function mockupOffered(reason: string | null | undefined): boolean {
   return !!reason && /^\s*Mockup: offered\s*$/m.test(reason);
 }
 
+/** The line an answer note carries when the person took up the mockup on offer. */
+export const MOCKUP_ACCEPTED_LINE = "They accepted your offer of a mockup.";
+
+const ACCEPTS = /^\s*(?:yes|yeah|yep|yup|y|sure|ok|okay|please|go ahead|do it|sounds good|of course|absolutely|definitely)\b/i;
+const ASKS_FOR_MOCKUP = /\b(?:create|make|build|show|draw|do|see)\b.*\b(?:mock-?up|picture|visual)\b|^\s*(?:a\s+)?mock-?up\b/i;
+
+/** Whether a reply takes up an offered mockup: a plain yes, or a request for one. */
+export function acceptsMockupOffer(reply: string): boolean {
+  return ACCEPTS.test(reply) || (ASKS_FOR_MOCKUP.test(reply) && !/\b(?:no|don'?t|not|without)\b/i.test(reply));
+}
+
+/** Whether an answer note records that the person took up a mockup offer. */
+export function mockupAccepted(note: string | null | undefined): boolean {
+  return !!note && note.split("\n").some((l) => l.trim() === MOCKUP_ACCEPTED_LINE);
+}
+
 /** The mockup already shown for the reason's question, or null. */
 export function mockupShown(reason: string | null | undefined): { attachmentId: string; fidelity: "lo-fi" | "hi-fi" } | null {
   const m = reason ? MOCKUP_SHOWN.exec(reason) : null;
@@ -132,7 +148,8 @@ export function answerNote(reason: string, answer: string): string {
   if (text.startsWith(PM_ANSWER_PREFIX)) {
     return `You asked the person:\n${askedIn(reason)}\n\nThe PM answered for them, from what they already asked for: ${text.slice(PM_ANSWER_PREFIX.length).trim()}`;
   }
-  return `You asked the person:\n${askedIn(reason)}\n\nThey answered: ${text}`;
+  const accepted = mockupOffered(reason) && acceptsMockupOffer(text) ? `\n\n${MOCKUP_ACCEPTED_LINE}` : "";
+  return `You asked the person:\n${askedIn(reason)}\n\nThey answered: ${text}${accepted}`;
 }
 
 /** What an asking agent says in the card's chat: the questions in full, so they are read there and not in the warning. */

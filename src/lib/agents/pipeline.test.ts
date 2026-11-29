@@ -1,5 +1,5 @@
 import { classifyNotice } from "@/lib/domain/notice";
-import { isQuestion, mockupOffered, mockupShown, questionReason } from "@/lib/domain/question";
+import { answerNote, isQuestion, mockupOffered, mockupShown, questionReason } from "@/lib/domain/question";
 import { mockupMarker, parseMockupMarker } from "@/lib/domain/mockup";
 import { cardProblem } from "@/lib/domain/status";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +39,7 @@ const {
   runArchitectDraftTicket,
   runProductAgent,
   stallDraftingTicket,
+  mockupRequestFor,
   stallEpic,
 } = await import("./pipeline");
 const { repository } = await import("@/lib/db");
@@ -797,6 +798,18 @@ describe("stallDraftingTicket", () => {
 describe("a mockup an agent returns", () => {
   const MOCKUP = { fidelity: "lo-fi" as const, html: "<html><body>desktop and phone</body></html>" };
   const OFFERED = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", mockupOffer: true }]);
+
+  // publish() is mocked in this file, so notes are appended directly.
+  const note = (epicId: string, text: string) =>
+    repository().appendEvent(PROJECT, "epic.note", { type: "epic.note", epicId, text });
+
+  it("asks for a mockup run only after a yes to an open offer", async () => {
+    const epic = await waitingOnOffer();
+    await note(epic.id, answerNote(OFFERED, "top right, and a mockup of it would be nice"));
+    expect(await mockupRequestFor(PROJECT, epic.id)).toBeUndefined();
+    await note(epic.id, answerNote(OFFERED, "yes"));
+    expect(await mockupRequestFor(PROJECT, epic.id)).toBeDefined();
+  });
 
   async function waitingOnOffer() {
     const epic = makeCard({ kind: "epic", status: "waiting", size: null });

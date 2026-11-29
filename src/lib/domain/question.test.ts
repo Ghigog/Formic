@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classifyNotice } from "./notice";
-import { askedIn, mockupOffered, mockupShown, questionMessage, questionNotice, answerNote, isQuestion, MAX_QUESTIONS, questionReason, questionsFromSummary } from "./question";
+import { acceptsMockupOffer, mockupAccepted, askedIn, mockupOffered, mockupShown, questionMessage, questionNotice, answerNote, isQuestion, MAX_QUESTIONS, questionReason, questionsFromSummary } from "./question";
 
 describe("a question for the person", () => {
   const one = { question: "Should the bell hang from a string?", why: "It sets how it rings." };
@@ -96,5 +96,21 @@ describe("a mockup offer on a question", () => {
     expect(mockupShown(reason)).toEqual({ attachmentId: "att_1", fidelity: "hi-fi" });
     expect(mockupOffered(reason)).toBe(false);
     expect(askedIn(reason)).not.toContain("Mockup");
+  });
+});
+
+describe("a reply to a mockup offer", () => {
+  const plain = { question: "Where does the bell go?", why: "It sets the layout." };
+
+  it("accepts a yes, and not a no or a different answer", () => {
+    for (const yes of ["yes", "Yes please", "sure, go ahead", "yeah"]) expect(acceptsMockupOffer(yes)).toBe(true);
+    for (const no of ["no", "no thanks", "top right", "I don't want a mockup"]) expect(acceptsMockupOffer(no)).toBe(false);
+  });
+
+  it("marks the answer note only when the question was offered and the reply accepts", () => {
+    const offered = questionReason("A", [{ ...plain, mockupOffer: true }]);
+    expect(mockupAccepted(answerNote(offered, "yes"))).toBe(true);
+    expect(mockupAccepted(answerNote(offered, "top right"))).toBe(false);
+    expect(mockupAccepted(answerNote(questionReason("A", [plain]), "yes"))).toBe(false);
   });
 });
