@@ -286,6 +286,30 @@ describe("a busy board", () => {
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
   });
 
+  it("sends red CI the review cannot fix back to the Coder on the same pull request, rather than stop the card", async () => {
+    const repo = repository();
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const [ticket] = await repo.createTickets([
+      { epicId: epic.id, key: "T-1", title: "One", description: "d", acceptanceCriteria: ["c"], fileScope: ["src/lib/one"], size: "M", position: 1, dependsOnKeys: [] },
+    ]);
+    const pull = await vcs.openPullRequest({ headBranch: "t-1", baseBranch: "main", title: "T-1", body: "" });
+    MockVcsClient.setChecks(pull.number, "failure");
+    await repo.updateTicket(ticket!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "t-1", attempts: 0 });
+    setCheckoutFactory(async (request) => {
+      const raw: Workspace = Object.create(new MemoryWorkspace(), { changedFiles: { value: async () => [] } });
+      return { workspace: scopedWorkspace(raw, request.ticket.fileScope), raw, sandboxId: "sbx", async dispose() {} };
+    });
+    const coder = new GatedCoder();
+    setAgents({ coder, reviewer: new ApprovingReviewer() } as never);
+
+    await reviewPullRequest(PROJECT, pull.number, (await vcs.pullRequest(pull.number)).headSha);
+    await until(async () => coder.started.includes("T-1"), "the Coder to take it back");
+
+    expect((await repo.ticketDetail(ticket!.id))!.status).not.toBe("blocked");
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+    coder.release();
+  });
+
   it("drafts requests added during a usage limit once it lifts, and tells the person nothing", async () => {
     setAgents({
       product: new MockProductAgent(),

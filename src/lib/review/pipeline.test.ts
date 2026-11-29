@@ -626,7 +626,7 @@ describe("closeAlreadyDone", () => {
     expect(MockVcsClient.runner().reruns).toEqual([77]);
   });
 
-  it("runs a failing assertion again once too, and blocks only when it fails a second time", async () => {
+  it("runs a failing assertion again once too, and hands it to the review rather than stop when it fails again", async () => {
     // An assertion fails on its own as well: a slow page, an order-dependent
     // test. The board runs it once more before it asks anyone.
     const { ticketId } = await seedTicketWithPull({ merged: false, state: "open" });
@@ -649,9 +649,10 @@ describe("closeAlreadyDone", () => {
     run.conclusion = "failure";
     await closeAlreadyDone(PROJECT, (await repository().ticketDetail(ticketId))!, { summary: "s", detail: "d" });
     expect(MockVcsClient.runner().reruns).toEqual([78]);
+    // Red again on its second attempt: the review fixes it in the pull request.
     const after = (await repository().ticketDetail(ticketId))!;
-    expect(after.status).toBe("blocked");
-    expect(after.blockedReason).toContain("again after the board ran it a second time");
+    expect(after.status).toBe("review");
+    expect(after.blockedReason).toBeNull();
   });
 
   it("brings main in rather than block, when the branch is behind it", async () => {

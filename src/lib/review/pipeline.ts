@@ -623,17 +623,10 @@ export async function closeAlreadyDone(
     // install, a lost runner, a slow test). Left as it is, the review sends
     // the ticket back for the same red check, the coder finds nothing to do
     // again, and the two go round for as long as the attempts last.
+    // Still red after that: the review fixes it in the pull request, whoever
+    // caused it, rather than the card stopping to say "the failure needs a fix".
     const retry = await retryBeforeStopping(projectId, ticket, client, pull);
     if (retry === "updating") return;
-    if (retry === "spent") {
-      await stallTicket(
-        projectId,
-        ticket,
-        `${failingNames(await client.checksFor(pull.headSha))} failed on code that has not changed, again after the board ran it a second time, on a branch up to date with ${pull.baseBranch}. The failure needs a fix.`,
-        { blocked: true, stalledIn: "in_review", stage: STAGE_PR },
-      );
-      return;
-    }
     await repository().updateTicket(ticket.id, {
       status: "review",
       stalledIn: null,
@@ -1562,12 +1555,15 @@ async function reviewTicket(
           await run.finish(outcome);
           return;
         }
+        // The Coder Agent takes it with the failure, on the same pull
+        // request: redoing the work is the board's to do, not the person's.
+        // Reviews keep their count, so the ceiling still ends a loop.
         const reason =
           `${names} is failing on pull request #${pull.number}, again after the board ran it a second time on a branch up to date with ${pull.baseBranch}, ` +
-          `and the Reviewer Agent had no fix to offer. Close the pull request and move ${ticket.key} to To Do, then ` +
-          `In Progress, to redo it on the current code.`;
-        await stallTicket(projectId, ticket, reason, { blocked: true, stalledIn: "in_review" });
-        await run.finish({ ...outcome, ok: false, error: reason, blocked: true });
+          `and the review found no fix. Find the failing assertion in the check's log and fix its cause in this pull request, whoever's change caused it. ` +
+          `${verdict.detail.trim() || verdict.summary}`;
+        await run.finish(outcome);
+        await sendBack(projectId, ticket, reason);
         return;
       }
       await run.finish(outcome);

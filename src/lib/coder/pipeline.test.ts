@@ -861,7 +861,7 @@ describe("the Reviewer Agent pipeline", () => {
     expect(after.reviewedSha).toBe(pull.headSha);
   });
 
-  it("hands the reviewer red CI, and stops when it has no fix", async () => {
+  it("hands the reviewer red CI, and sends it back to the Coder with the failure when the review has no fix", async () => {
     const reviewer = new StubReviewer();
     useAgents(new StubCoder(writesInScope()), reviewer);
     const ticket = await seedTicket();
@@ -871,8 +871,10 @@ describe("the Reviewer Agent pipeline", () => {
 
     expect(reviewer.reviews[0]!.checks.map((c) => c.name)).toEqual(["ci / test"]);
     const after = (await repository().ticketDetail(ticket.id))!;
-    expect(after.status).toBe("blocked");
-    expect(after.blockedReason).toContain("had no fix");
+    // Not stopped for the person: the Coder takes it on the same pull request.
+    expect(after.status).not.toBe("blocked");
+    expect(after.blockedReason ?? "").not.toContain("Close the pull request");
+    expect((await noteTexts(PROJECT, ticket.id)).some((n) => n.includes("the review found no fix") && n.includes("ci / test"))).toBe(true);
   });
 
   it("brings main in rather than stop, when red CI has no fix and the branch is behind main", async () => {
