@@ -14,6 +14,8 @@ import {
   existingTicketsFor,
   stallDraftingTicket,
   stallEpic,
+  showMockup,
+  mockupRequestFor,
   startRun,
   type RunHandle,
 } from "@/lib/agents/pipeline";
@@ -59,6 +61,8 @@ import {
 } from "@/lib/agents/prompts";
 import type { DraftTicket, ReviewTask, Usage } from "@/lib/agents/ports";
 import type { Origin } from "@/lib/agents/origin";
+import type { Mockup } from "@/lib/domain/mockup";
+import { withMockupRule, type MockupRequest } from "@/lib/agents/prompts";
 import { MAX_QUESTIONS, questionReason, questionsFromSummary, type AgentQuestion } from "@/lib/domain/question";
 import type { AttachmentSummary } from "@/lib/domain/entities";
 import { handoffFromSummary, withoutHandoff } from "@/lib/agents/handoff";
@@ -982,6 +986,12 @@ async function stageAttempts(mode: AnswerMode, ownerId: string | null): Promise<
   return mode === "architect" ? attemptsFor(ownerId, "decomposition") : ANSWER_STAGE[mode].attempts;
 }
 
+/** A CLI agent has the checkout, so a mockup request needs only the rule, not the design document. */
+async function cliMockupRequest(projectId: string, epicId: string): Promise<MockupRequest | undefined> {
+  const request = await mockupRequestFor(projectId, epicId);
+  return request && { designDoc: null };
+}
+
 /** The prompt for a planning stage, built from the Epic as it is now. */
 async function answerPrompt(
   projectId: string,
@@ -997,7 +1007,7 @@ async function answerPrompt(
   if (mode === "product") {
     const attachments = attachmentsPrompt(await repo.attachmentsFor({ epicId }));
     return [
-      withProductConventions(agent.brief ?? PRODUCT_BRIEF),
+      withProductConventions(withMockupRule(agent.brief ?? PRODUCT_BRIEF, await cliMockupRequest(projectId, epicId))),
       "",
       ANSWER_RULES,
       jsonShape(productOutput),
@@ -1016,7 +1026,7 @@ async function answerPrompt(
     const existing = instructions.length ? await existingTicketsFor(epicId) : [];
     const attachments = attachmentsPrompt(await repo.attachmentsFor({ epicId }));
     return [
-      withPlanningConventions(agent.brief ?? ARCHITECT_BRIEF),
+      withPlanningConventions(withMockupRule(agent.brief ?? ARCHITECT_BRIEF, await cliMockupRequest(projectId, epicId))),
       "",
       ANSWER_RULES,
       jsonShape(decompositionSchema),
@@ -1245,7 +1255,7 @@ function checkDraft(text: string): Checked<DraftTicket> {
   };
 }
 
-function checkTickets(text: string): Checked<{ tickets: DraftTicket[]; questions: AgentQuestion[] }> {
+function checkTickets(text: string): Checked<{ tickets: DraftTicket[]; questions: AgentQuestion[]; mockup?: Mockup }> {
   const raw = readJson(text);
   if (raw === null) {
     return { ok: false, correction: "That was not a JSON object. Answer with only the JSON object." };
@@ -1327,11 +1337,14 @@ async function completeCliAnswer(
             reason: value.reason,
             ticket: toDraftTicket(value.ticket),
           })
-        : applyPrd(projectId, epicId, value.prd, false, value.questions.slice(0, MAX_QUESTIONS), value.title);
+        : applyPrd(projectId, epicId, value.prd, false, value.questions.slice(0, MAX_QUESTIONS), value.title, value.mockup);
     }
     checked = product;
   } else if (result.mode === "architect") {
     const tickets = checkTickets(answer);
+    if (tickets.ok && tickets.value.mockup) {
+      return showMockup(projectId, epicId, tickets.value.mockup, "The Architect Agent", tickets.value.questions, { stalledIn: "todo", stage: 3 });
+    }
     if (tickets.ok && tickets.value.questions.length > 0) {
       return stallEpic(projectId, epicId, questionReason("The Architect Agent", tickets.value.questions), {
         blocked: true,

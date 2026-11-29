@@ -67,6 +67,22 @@ export const MOCKUP_RULE = `The person accepted your offer of a mockup. Build it
 - Change no repository file.
 - Ask the same question again below it, with mockupOffer false.`;
 
+/**
+ * The brief for the run that builds an accepted mockup: the rule, and for a
+ * hi-fi mockup the project's design document, read by the pipeline because an
+ * API agent cannot read the repository itself.
+ */
+export function withMockupRule(brief: string, request: MockupRequest | undefined): string {
+  if (!request) return brief;
+  const doc = request.designDoc ? `\n\nThe project's design document, for a hi-fi mockup:\n\n${request.designDoc}` : "";
+  return `${brief}\n\n${MOCKUP_RULE}${doc}`;
+}
+
+/** What an API agent is handed when the person accepted a mockup. */
+export interface MockupRequest {
+  designDoc: string | null;
+}
+
 export const SHOWCASE_BRIEF = `You write the showcase for a completed Epic: a short note that tells a busy CEO what they can now see, and exactly how to see it. It is not a summary of the work.
 
 Only what someone can see or use, and why it matters to them. Leave out anything invisible (refactors, tests, infrastructure, internal fixes) unless it changes what they see. No ticket keys, file names or engineering terms.

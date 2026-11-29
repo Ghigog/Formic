@@ -1,6 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
+import { mockupSchema, type Mockup } from "@/lib/domain/mockup";
 import { MAX_QUESTIONS, productQuestions, type AgentQuestion } from "@/lib/domain/question";
 import type {
   AgentAttachment,
@@ -22,6 +23,8 @@ import { estimateCostCents } from "@/lib/budget/limits";
 import {
   ARCHITECT_BRIEF,
   PRODUCT_BRIEF,
+  withMockupRule,
+  type MockupRequest,
   SHOWCASE_BRIEF,
   withPlanningConventions,
   withProductConventions,
@@ -162,6 +165,7 @@ const productPrdAnswer = z.object({
   title: z.string().describe("A short imperative Epic title, under 80 characters."),
   prd: prdSchema,
   questions: productQuestions.default([]),
+  mockup: mockupSchema.optional(),
 });
 
 const productRerouteAnswer = z.object({
@@ -181,10 +185,10 @@ export class OpenAiProductAgent implements ProductAgent {
 
   async draftPrd(
     ctx: AgentContext,
-    input: { epicId: string; rawRequest: string; attachments: AgentAttachment[] },
+    input: { epicId: string; rawRequest: string; attachments: AgentAttachment[]; mockupRequest?: MockupRequest },
   ): Promise<
     AgentOutcome<
-      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[] }
+      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[]; mockup?: Mockup }
       | { kind: "reroute"; reason: string; ticket: DraftTicket }
     >
   > {
@@ -195,7 +199,7 @@ export class OpenAiProductAgent implements ProductAgent {
       r,
       ctx,
       [
-        { role: "system", content: jsonSystem(withProductConventions(this.config.brief ?? PRODUCT_BRIEF), productOutput) },
+        { role: "system", content: jsonSystem(withProductConventions(withMockupRule(this.config.brief ?? PRODUCT_BRIEF, input.mockupRequest)), productOutput) },
         withAttachments(`Raw feature request:\n\n${input.rawRequest}`, input.attachments),
       ],
       (raw) => {
@@ -243,8 +247,9 @@ export class OpenAiArchitectAgent implements ArchitectAgent {
       instructions?: string[];
       request?: string;
       maxAttempts?: number;
+      mockupRequest?: MockupRequest;
     },
-  ): Promise<AgentOutcome<DraftTicket[]> & { questions?: AgentQuestion[] }> {
+  ): Promise<AgentOutcome<DraftTicket[]> & { questions?: AgentQuestion[]; mockup?: Mockup }> {
     const maxAttempts = input.maxAttempts ?? ATTEMPT_DEFAULTS.decomposition;
     const r = resolve(this.config);
     if (typeof r === "string") return failure(this.config.model ?? "", r, true);
@@ -255,7 +260,7 @@ export class OpenAiArchitectAgent implements ArchitectAgent {
       [
         {
           role: "system",
-          content: jsonSystem(withPlanningConventions(this.config.brief ?? ARCHITECT_BRIEF), decompositionSchema),
+          content: jsonSystem(withPlanningConventions(withMockupRule(this.config.brief ?? ARCHITECT_BRIEF, input.mockupRequest)), decompositionSchema),
         },
         {
           role: "user",
@@ -296,7 +301,7 @@ export class OpenAiArchitectAgent implements ArchitectAgent {
         result.usage,
       );
     }
-    return { ok: true, value: result.value.tickets, questions: result.value.questions, usage: result.usage };
+    return { ok: true, value: result.value.tickets, questions: result.value.questions, ...(result.value.mockup && { mockup: result.value.mockup }), usage: result.usage };
   }
 
   async draftTicket(
