@@ -70,12 +70,12 @@ export type BugColor =
 
 export const SHAPE_UNLOCKS: ReadonlyArray<{ key: BugShape; label: string; lv: number }> = [
   { key: "ant", label: "Ant", lv: 1 },
-  { key: "beetle", label: "Beetle", lv: 25 },
   { key: "ladybird", label: "Ladybird", lv: 8 },
   { key: "caterpillar", label: "Caterpillar", lv: 11 },
   { key: "spider", label: "Spider", lv: 14 },
   { key: "moth", label: "Moth", lv: 20 },
   { key: "bumblebee", label: "Bumblebee", lv: 24 },
+  { key: "beetle", label: "Beetle", lv: 25 },
   { key: "stag", label: "Stag beetle", lv: 29 },
   { key: "mosquito", label: "Mosquito", lv: 31 },
 ];
@@ -199,7 +199,10 @@ export function nextUnlock(level: number): { level: number; labels: string[] } |
   const ahead = ALL_UNLOCKS.filter((u) => u.lv > level);
   if (!ahead.length) return null;
   const lv = Math.min(...ahead.map((u) => u.lv));
-  return { level: lv, labels: unlocksAt(lv) };
+  // A shape stays a surprise until its level.
+  const shapes = new Set(SHAPE_UNLOCKS.map((u) => u.label));
+  const labels = unlocksAt(lv).map((l) => (shapes.has(l) ? "a new bug" : l));
+  return { level: lv, labels };
 }
 
 /** A ticket written for an Epic, as opposed to a raw idea or the Epic itself. */

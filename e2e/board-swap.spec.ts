@@ -11,7 +11,7 @@ import { gotoBoard } from "./board";
 /** The board in view, by the name its header shows. */
 async function shownBoard(page: Page): Promise<string> {
   const label = (await page.getByRole("button", { name: /^Project: / }).first().getAttribute("aria-label")) ?? "";
-  return label.replace(/^Project: /, "").replace(/\. Choose another project$/, "");
+  return label.replace(/^Project: /, "").replace(/\. Choose another project.*$/, "");
 }
 
 /** The board a swap from `name` lands on: the next one down, or up from the last. */

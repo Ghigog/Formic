@@ -227,7 +227,7 @@ test("a two-finger swipe digs through the earth to another board", async ({
         .getAttribute("aria-label")) ?? ""
     )
       .replace(/^Project: /, "")
-      .replace(/\. Choose another project$/, "");
+      .replace(/\. Choose another project.*$/, "");
   const order = (
     (await (await page.request.get("/api/projects")).json()) as {
       projects: Array<{ name: string }>;
@@ -359,7 +359,7 @@ test("at 390px a PM draft stays with its board across a swipe, with no flash of 
         .getAttribute("aria-label")) ?? ""
     )
       .replace(/^Project: /, "")
-      .replace(/\. Choose another project$/, "");
+      .replace(/\. Choose another project.*$/, "");
   const original = await shown();
   const order = (
     (await (await page.request.get("/api/projects")).json()) as {
@@ -389,7 +389,7 @@ test("at 390px a PM draft stays with its board across a swipe, with no flash of 
           ?.getAttribute("aria-label") ?? ""
       )
         .replace(/^Project: /, "")
-        .replace(/\. Choose another project$/, "");
+        .replace(/\. Choose another project.*$/, "");
     const first = label();
     const tick = () => {
       if (!on) return;

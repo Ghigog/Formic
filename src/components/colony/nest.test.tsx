@@ -407,3 +407,15 @@ describe("ColonyPopover bell", () => {
     expect(screen.getByRole("tooltip").textContent).toMatch(/16 golden bells left/);
   });
 });
+
+describe("ColonyPopover bug shapes", () => {
+  it("hides locked shapes behind a question mark, no name", () => {
+    openPopoverAt(20 * XP_PER_LEVEL);
+    cleanup();
+    api = { ...api!, styleLevel: 21 } as ColonyApi;
+    render(<ColonyPopover />);
+    expect(screen.getAllByRole("button", { name: /^Mystery bug, unlocks at level/ })).toHaveLength(4);
+    expect(screen.queryByText(/Beetle|Bumblebee|Stag beetle|Mosquito/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Use Moth bugs" })).toBeTruthy();
+  });
+});

@@ -383,7 +383,7 @@ export function ColonyPopover({ projectId, onOpenArchive }: { projectId?: string
                   key={u.key}
                   type="button"
                   onClick={(e) => c.tryStyle({ shape: u.key }, e.currentTarget)}
-                  aria-label={locked ? `${u.label}, unlocks at level ${u.lv}` : `Use ${u.label} bugs`}
+                  aria-label={locked ? `Mystery bug, unlocks at level ${u.lv}` : `Use ${u.label} bugs`}
                   aria-pressed={on}
                   className="flex min-w-0 flex-col items-center gap-0.5 rounded-lg border-[1.5px] px-0.5 py-1.5"
                   style={{
@@ -392,9 +392,15 @@ export function ColonyPopover({ projectId, onOpenArchive }: { projectId?: string
                     cursor: locked ? "not-allowed" : "pointer",
                   }}
                 >
-                  <BugPreview shape={u.key} locked={locked} on={on && !locked} c={c} />
-                  <span className={`min-w-0 text-center text-[10px] leading-tight font-semibold break-words ${locked ? "text-muted" : "text-ink"}`}>
-                    {u.label}
+                  {locked ? (
+                    <span aria-hidden className="text-muted flex size-10 items-center justify-center font-serif text-[22px] font-semibold">
+                      ?
+                    </span>
+                  ) : (
+                    <BugPreview shape={u.key} locked={false} on={on} c={c} />
+                  )}
+                  <span className="text-ink min-w-0 text-center text-[10px] leading-tight font-semibold break-words">
+                    {locked ? "\u00a0" : u.label}
                   </span>
                   <span className="text-muted min-h-3 min-w-0 text-center font-mono text-[10px] leading-tight break-words">
                     {locked ? `Lv ${u.lv}` : on ? "Equipped" : ""}

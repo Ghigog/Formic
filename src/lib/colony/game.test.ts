@@ -14,6 +14,8 @@ import {
   isSquashed,
   levelOf,
   nextUnlock,
+  SHAPE_UNLOCKS,
+  COLOR_UNLOCKS,
   FEATURE_UNLOCKS,
   featureUnlocked,
   featuresAt,
@@ -131,6 +133,18 @@ describe("levels", () => {
     expect(styleUnlocked({ shape: "ant", color: "umber" }, 1)).toBe(true);
     expect(styleUnlocked({ shape: "mosquito", color: "umber" }, 30)).toBe(false);
     expect(styleUnlocked({ shape: "mosquito", color: "plum" }, 31)).toBe(true);
+  });
+
+  it("lists shapes and colours in ascending level order", () => {
+    for (const list of [SHAPE_UNLOCKS, COLOR_UNLOCKS]) {
+      const lvs = list.map((u) => u.lv);
+      expect(lvs).toEqual([...lvs].sort((a, b) => a - b));
+    }
+  });
+
+  it("keeps a shape a surprise in the next unlock", () => {
+    expect(nextUnlock(24)).toEqual({ level: 25, labels: ["a new bug"] });
+    expect(unlocksAt(25)).toEqual(["Beetle"]);
   });
 
   it("says what the next unlock is", () => {
