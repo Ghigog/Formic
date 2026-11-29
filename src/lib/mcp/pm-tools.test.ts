@@ -237,7 +237,7 @@ describe("what a PM does without asking", () => {
     const status = await call(pm, "card_status", { board, card: key.toLowerCase() });
     expect(json(status)).toContain(`Pull request #${PULL.number}`);
     expect(json(await call(pm, "rerun_checks", { board, card: key })).done).toContain("Re-running");
-    expect(review.rerunRedActions).toHaveBeenCalledWith(github, PULL.headBranch, []);
+    expect(review.rerunRedActions).toHaveBeenCalledWith(github, PULL.headBranch, [], { asked: true });
     expect(json(await call(pm, "update_branch_from_base", { board, card: key })).done).toContain("Brought main");
     expect(github.updateBranch).toHaveBeenCalledWith(PULL.number);
   });

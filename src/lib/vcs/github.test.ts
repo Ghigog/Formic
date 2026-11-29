@@ -170,6 +170,11 @@ describe("GitHubClient", () => {
     expect(await client().updateBranch(7)).toMatchObject({ ok: false, conflict: false });
   });
 
+  it("reads GitHub's 'no new commits' 422 from updateBranch as already up to date", async () => {
+    stubFetch(() => new Response(JSON.stringify({ message: "There are no new commits on the base branch." }), { status: 422 }));
+    expect(await client().updateBranch(7)).toEqual({ ok: true, updated: false });
+  });
+
   it("rethrows other updateBranch failures", async () => {
     stubFetch(() => new Response(JSON.stringify({ message: "boom" }), { status: 500 }));
 

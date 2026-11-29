@@ -69,7 +69,7 @@ import { cliPrompt, showcaseSummaries, startCliAnswer, startJobRun } from "@/lib
  * to sit in indefinitely.
  */
 
-const STAGE_PR = 6;
+export const STAGE_PR = 6;
 const STAGE_MERGE = 7;
 
 /**
@@ -661,14 +661,20 @@ export async function closeAlreadyDone(
  * on a later attempt failed twice, and that is the code's. Returns how many
  * runs it started again. Checks from outside Actions have no run to repeat.
  */
-export async function rerunRedActions(client: VcsClient, branch: string, checks: CheckSummary[]): Promise<number> {
+export async function rerunRedActions(
+  client: VcsClient,
+  branch: string,
+  checks: CheckSummary[],
+  /** A re-run a person asked for goes through on any attempt; the board's own stop at one. */
+  options: { asked?: boolean } = {},
+): Promise<number> {
   const runIds = redRunIds(checks);
   let started = 0;
   if (runIds.length > 0) {
     const runs = await client.branchRuns(branch);
     for (const id of runIds) {
       const run = runs.find((r) => /\/runs\/(\d+)/.exec(r.url)?.[1] === id);
-      if (run && run.attempt > 1) continue;
+      if (run && run.attempt > 1 && !options.asked) continue;
       await client.rerunFailedJobs(Number(id));
       started++;
     }

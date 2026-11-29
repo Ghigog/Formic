@@ -17,7 +17,7 @@ import { COLUMN_LABELS, COLUMNS, columnOf, hasActiveRun } from "@/lib/domain/sta
 import { publish } from "@/lib/events/bus";
 import { positionForIndex } from "@/lib/ordering";
 import { addFollowUpTicket } from "@/lib/board/follow-ups";
-import { mergeByPerson, rerunRedActions, updateFromMain } from "@/lib/review/pipeline";
+import { mergeByPerson, rerunRedActions, STAGE_PR, updateFromMain } from "@/lib/review/pipeline";
 import { waitedOn, waitingOnReason } from "@/lib/domain/notice";
 import { ask as askCardChat } from "@/lib/agents/card-chat";
 import { isQuestion, PM_ANSWER_PREFIX } from "@/lib/domain/question";
@@ -596,18 +596,29 @@ export async function rerunCi(projectId: string, key: string): Promise<string> {
   const client = vcs(project.repoFullName, creds.repoToken);
   const pull = await client.pullRequest(card.prNumber);
   const checks = await client.checksFor(pull.headSha);
-  // A re-run tests the same commit, so a failure in the code fails again.
-  // Bringing main in is the step that can turn it green: do that instead.
-  if (await failureIsInTheCode(client, pull.headBranch, checks, card.status === "blocked" ? card.blockedReason : null)) {
+  const ticket = await repository().ticketDetail(card.id);
+  // A re-run tests the same commit, so a failure in the code fails again, and
+  // bringing main in is the step that can turn it green. Not on the commit the
+  // Reviewer approved (the change is vouched for; the check is the question),
+  // nor on a branch that already has everything on main, where there is
+  // nothing to bring in and the person asked for a re-run.
+  const approved = !!ticket && ticket.reviewedSha === pull.headSha;
+  const behind = await client.compare(pull.headSha, pull.baseBranch).then((c) => c.messages.length > 0, () => true);
+  if (!approved && behind && (await failureIsInTheCode(client, pull.headBranch, checks, card.status === "blocked" ? card.blockedReason : null))) {
     return updateBranch(projectId, key);
   }
-  const started = await rerunRedActions(client, pull.headBranch, checks);
+  const started = await rerunRedActions(client, pull.headBranch, checks, { asked: true });
   if (started === 0) {
-    throw new Error(
-      `${key} has no failed Actions check that can run again: it is green, still running, or already re-ran once and failed again.`,
-    );
+    throw new Error(`${key} has no failed Actions check that can run again: it is green or still running.`);
   }
-  return `Re-running ${started === 1 ? "the failed check" : `${started} failed runs`} on ${key}'s pull request #${pull.number}.`;
+  // Blocked on the failure: back in review, so the re-run's result moves it on
+  // by itself (green on an approved head merges, from react()).
+  if (card.status === "blocked") {
+    await repository().updateTicket(card.id, { status: "review", stalledIn: null, blockedReason: null, stage: STAGE_PR });
+    await publish(projectId, { type: "card.status", cardId: card.id, kind: "ticket", status: "review", stalledIn: null, stage: STAGE_PR, blockedReason: null });
+  }
+  const names = [...new Set(checks.filter((c) => c.status === "completed" && c.conclusion === "failure").map((c) => c.name))].join(", ");
+  return `Re-running ${names || "the failed checks"} on ${key}'s pull request #${pull.number}.`;
 }
 
 /** A blocked card now waits on a pull request that fixes what blocked it: its reason says so, over the one it had. */
