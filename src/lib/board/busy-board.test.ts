@@ -12,6 +12,8 @@ import { resetAgents, setAgents } from "@/lib/agents/registry";
 import { MockArchitectAgent, MockProductAgent, MockShowcaseAgent } from "@/lib/agents/mock";
 import type { AgentContext, AgentOutcome, CodeChange, CoderAgent, CoderTask, ReviewTask, ReviewVerdict, ReviewerAgent } from "@/lib/agents/ports";
 import { MemoryWorkspace, scopedWorkspace, type Workspace } from "@/lib/sandbox/workspace";
+import { ask } from "@/lib/agents/card-chat";
+import { questionReason } from "@/lib/domain/question";
 import { repository } from "@/lib/db";
 import { scoreOf } from "@/lib/colony/game";
 import { publish } from "@/lib/events/bus";
@@ -494,4 +496,89 @@ describe("a busy board", () => {
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
     coder.release();
   });
+});
+
+describe("a busy board with a mockup on offer", () => {
+  /** An Epic waiting on a question with an open offer, beside an Epic whose tickets run, queue and wait on a merge. */
+  async function setup() {
+    setAgents({
+      product: new MockProductAgent(),
+      architect: new MockArchitectAgent(),
+      coder: new GatedCoder(),
+      reviewer: new ApprovingReviewer(),
+      showcase: new MockShowcaseAgent(),
+    });
+    const repo = repository();
+    const asking = await repo.createEpic({ projectId: PROJECT, title: "Asking", rawRequest: "r", position: 1 });
+    await repo.stallEpic(asking.id, {
+      status: "blocked",
+      stalledIn: "backlog",
+      stage: 2,
+      reason: questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "", mockupOffer: true }]),
+    });
+    const other = await repo.createEpic({ projectId: PROJECT, title: "Other", rawRequest: "r", position: 2 });
+    const base = { epicId: other.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };
+    const [running, merging, waiting] = await repo.createTickets([
+      { ...base, key: "S-1", title: "Running", fileScope: ["src/lib/s1"], position: 1 },
+      { ...base, key: "S-2", title: "Merging", fileScope: ["src/lib/s2"], position: 2 },
+      { ...base, key: "S-3", title: "Waiting", fileScope: ["src/lib/s3"], position: 3 },
+    ]);
+    await repo.updateTicket(running!.id, { status: "running" });
+    const pull = await vcs.openPullRequest({ headBranch: "s-2", baseBranch: "main", title: "S-2", body: "" });
+    await repo.updateTicket(merging!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "s-2" });
+    await repo.updateTicket(waiting!.id, { status: "queued" });
+    // A misread limit sits on an agent until it is seen working.
+    const worker = await savePreset({ name: "worker", provider: "claude-code", model: "", prompt: "x", ownerId: "u1", secretName: "SHARED" });
+    await repo.setPresetLimit(worker.id, { until: new Date(Date.now() + 5 * 3_600_000), note: "Claude Code hit its usage limit." });
+    return { repo, asking, pull, running: running!, merging: merging!, waiting: waiting!, worker };
+  }
+
+  async function expectNothingOnThePerson(repo: ReturnType<typeof repository>, exceptEpicId?: string) {
+    const cards = await repo.boardCards(PROJECT);
+    expect(cards.filter((c) => c.kind === "ticket" && c.status === "blocked").map((c) => c.key)).toEqual([]);
+    expect(cards.filter((c) => c.kind === "epic" && c.status === "blocked" && c.id !== exceptEpicId).map((c) => c.key)).toEqual([]);
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+  }
+
+  for (const [what, words] of [
+    ["a decline", "no thanks"],
+    ["a direct answer", "Top right."],
+  ] as const) {
+    it(`lifts the stop on ${what}, runs no mockup, and holds no sibling while siblings run, merge and hit a misread limit`, async () => {
+      const { repo, asking, pull, running, merging, worker } = await setup();
+
+      await ask(PROJECT, "epic", asking.id, words);
+      await settleLaunched(15_000);
+      expect((await repo.cardById(asking.id))!.blockedReason ?? null).toBeNull();
+      expect((await repo.cardById(asking.id))!.status).not.toBe("blocked");
+
+      // The sibling merges, the misread limit lifts on seeing the account work.
+      await markMergedExternally(PROJECT, pull.number);
+      const run = startRun(PROJECT, "coder", { presetId: worker.id });
+      await run.finish({ ok: true, value: null, usage: { model: "m", tokensIn: 10, tokensOut: 10, costCents: 0 } });
+      expect((await repo.presetForRun(worker.id))!.preset.limitedUntil).toBeNull();
+      expect((await repo.ticketDetail(running.id))!.status).toBe("running");
+      expect((await repo.ticketDetail(merging.id))!.status).toBe("merged");
+
+      // Nothing built a mockup: no attachment, no marker.
+      const chat = (await repo.cardChatMessages(asking.id)).messages.map((m) => m.content).join("\n");
+      expect(chat).not.toMatch(/\[mockup:/);
+      await expectNothingOnThePerson(repo);
+    }, 30_000);
+  }
+
+  it("holds only its own Epic when the PM leaves the offer alone", async () => {
+    const { repo, asking, running, waiting } = await setup();
+
+    await startQueued(PROJECT);
+    await settleLaunched(15_000);
+
+    // The offer still holds the Epic that asked, and nothing else.
+    expect((await repo.cardById(asking.id))!.status).toBe("blocked");
+    expect((await repo.ticketDetail(running.id))!.status).toBe("running");
+    const next = (await repo.ticketDetail(waiting.id))!;
+    expect(next.blockedReason ?? "").not.toMatch(/mockup|Where does the bell go/i);
+    expect(next.status).not.toBe("blocked");
+    await expectNothingOnThePerson(repo, asking.id);
+  }, 30_000);
 });

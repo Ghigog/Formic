@@ -40,7 +40,8 @@ import type { ColumnId } from "@/lib/domain/status";
 import { resetEnvCache } from "@/lib/secrets/env";
 import { MockVcsClient, STAGING_PREFIX, resetVcs, setVcs } from "@/lib/vcs";
 import { applyTransition } from "@/lib/board/service";
-import { questionReason } from "@/lib/domain/question";
+import { markMockupShown, PM_ANSWER_PREFIX, questionReason } from "@/lib/domain/question";
+import { MOCKUP_RULE } from "./prompts";
 import { cardProblem } from "@/lib/domain/status";
 import { completeCliRun } from "@/lib/runner/runner";
 import { ANSWER_PATH, RUNNER_WORKFLOW_PATH, runnerWorkflow } from "@/lib/runner/workflow";
@@ -778,6 +779,49 @@ describe("a question the card is waiting on", () => {
     expect(redoInstructions.join("\n")).toContain(
       "If their answer does not settle what you asked, ask a narrower follow-up question instead of guessing.",
     );
+  });
+
+  describe("with a mockup on offer", () => {
+    const stalled = async (reason: string) => {
+      const epic = await repository().createEpic({ projectId: PROJECT, title: "Bells", rawRequest: "A bell", position: 1 });
+      await repository().stallEpic(epic.id, { status: "blocked", stalledIn: "backlog", stage: 2, reason });
+      return epic;
+    };
+    const OFFERED = questionReason("The Product Agent", [{ question: "Where does it go?", why: "", mockupOffer: true }]);
+
+    it("tells the same agent to build the mockup if the person accepts, and to carry on if not", async () => {
+      const epic = await stalled(OFFERED);
+      redoInstructions.length = 0;
+      await send(PROJECT, "epic", epic.id, "yes, show me");
+      const text = redoInstructions.join("\n");
+      expect(text).toContain(MOCKUP_RULE);
+      expect(text).toContain("carry on with no mockup");
+    });
+
+    it("never takes a PM answer as acceptance", async () => {
+      const epic = await stalled(OFFERED);
+      redoInstructions.length = 0;
+      await send(PROJECT, "epic", epic.id, `${PM_ANSWER_PREFIX}top right`);
+      const text = redoInstructions.join("\n");
+      expect(text).not.toContain(MOCKUP_RULE);
+      expect(text).toContain("carry on with no mockup");
+    });
+
+    it("adds nothing about a mockup when none was offered", async () => {
+      const epic = await stalled(questionReason("The Product Agent", [{ question: "Where?", why: "" }]));
+      redoInstructions.length = 0;
+      await send(PROJECT, "epic", epic.id, "yes");
+      expect(redoInstructions.join("\n")).not.toContain("mockup");
+    });
+
+    it("notes the design step done with the shown mockup when the person answers", async () => {
+      const epic = await stalled(markMockupShown(OFFERED, "att_1", "lo-fi"));
+      await send(PROJECT, "epic", epic.id, "Top right.");
+      const notes = (await epicNoteTexts(PROJECT, epic.id)).join("\n");
+      expect(notes).toContain("The design step is done");
+      expect(notes).toContain("/api/attachments/att_1");
+      expect(notes).toContain("do not offer a mockup again");
+    });
   });
 
   it("clears the Epic's stall once answered, even when the work cannot start", async () => {
