@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { authMode } from "../auth/session";
 import { normalizeRepo } from "../secrets/repo";
+import { FIXTURE_CARDS, FIXTURE_TICKET_DETAILS } from "../fixtures/board";
 
 /**
  * Whether an empty database may be given the demo board on startup. Not in
@@ -14,164 +15,95 @@ export function demoSeedAllowed(): boolean {
 }
 
 /**
- * Loads the demo board into a real database: one Epic with a PRD and four
- * child tickets across every column, plus a failed card and a card in review,
- * so each visual state has something behind it.
+ * Loads the demo board into a real database: the same cards the in-memory
+ * store starts with (src/lib/fixtures/board.ts), so both stores show one board.
  *
  * Used both by `npm run db:seed` (prisma/seed.ts) and by instrumentation.ts,
  * which calls this once, lazily, the first time a configured database comes
  * up with no epics in it.
  */
 export async function seedDemoBoard(prisma: PrismaClient): Promise<void> {
+  // Epic keys are EPIC-<number>; the counter starts past the seeded ones.
+  const epicNumber = (key: string) => Number(key.replace(/^EPIC-/, ""));
+  const lastEpicNumber = Math.max(
+    0,
+    ...FIXTURE_CARDS.filter((c) => c.kind === "epic").map((c) => epicNumber(c.key)),
+  );
+
+  const counters = { lastEpicNumber, lastStandaloneTicketNumber: 0 };
   const project = await prisma.project.upsert({
     where: { id: "project_seed" },
-    update: {},
+    update: counters,
     create: {
       id: "project_seed",
       name: "Formic",
       repoFullName: normalizeRepo(process.env.GITHUB_REPO) ?? "Ghigog/Formic",
       baseBranch: process.env.GITHUB_BASE_BRANCH ?? "main",
+      ...counters,
     },
   });
 
   await prisma.epic.deleteMany({ where: { projectId: project.id } });
 
-  await prisma.epic.create({
-    data: {
-      projectId: project.id,
-      title: "Let reviewers leave inline comments on a showcase",
-      rawRequest:
-        "Reviewers should be able to comment on specific steps of a showcase instead of replying in chat.",
-      status: "draft",
-      stage: 1,
-      position: 1000,
-    },
-  });
+  const date = (iso?: string | null) => (iso ? new Date(iso) : undefined);
+  const ids = new Map<string, string>();
 
-  await prisma.epic.create({
-    data: {
-      projectId: project.id,
-      title: "Saved board filters per project",
-      rawRequest: "I want to save a filter and come back to it.",
-      status: "specified",
-      stage: 2,
-      position: 2000,
-      prd: {
-        summary: "Persist per-project board filters and restore them on load.",
-        problem: "Filters reset on every visit, so the same setup is rebuilt daily.",
-        scope: ["Filter model and persistence", "Filter bar UI", "Restore on load"],
-        outOfScope: ["Sharing filters between users"],
-        technicalContext: ["Next.js App Router", "Prisma against Postgres"],
-        userStories: ["As a user, my filter is still applied when I come back."],
-        successCriteria: ["A saved filter survives a reload"],
-      },
-    },
-  });
-
-  const epic = await prisma.epic.create({
-    data: {
-      projectId: project.id,
-      title: "Keyboard navigation across the board",
-      rawRequest: "The board should be usable without a mouse.",
-      status: "ready",
-      stage: 3,
-      position: 3000,
-    },
-  });
-
-  const tickets = await Promise.all([
-    prisma.ticket.create({
+  for (const c of FIXTURE_CARDS.filter((c) => c.kind === "epic")) {
+    const epic = await prisma.epic.create({
       data: {
-        epicId: epic.id,
-        key: "FOR-100",
-        title: "Column scaffolding and layout grid",
-        description: "The five-column grid and its responsive behaviour.",
-        acceptanceCriteria: ["Renders at 375px with no horizontal scroll"],
-        fileScope: ["src/components/board/column.tsx"],
-        storyPoints: 3,
-        status: "merged",
-        stage: 8,
-        position: 1000,
-        prNumber: 38,
-        prUrl: "https://github.com/example/formic/pull/38",
-        costCents: 55,
+        projectId: project.id,
+        number: epicNumber(c.key),
+        title: c.title,
+        rawRequest: c.title,
+        status: c.status,
+        stalledIn: c.stalledIn,
+        stage: c.stage,
+        position: c.position,
+        blockedReason: c.blockedReason,
+        createdAt: date(c.createdAt),
       },
-    }),
-    prisma.ticket.create({
-      data: {
-        epicId: epic.id,
-        key: "FOR-101",
-        title: "Roving tabindex across columns",
-        description: "Arrow keys move focus between cards and columns.",
-        acceptanceCriteria: ["Focus is visible", "Tab order matches visual order"],
-        fileScope: ["src/components/board"],
-        storyPoints: 3,
-        status: "ready",
-        stage: 3,
-        position: 2000,
-      },
-    }),
-    prisma.ticket.create({
-      data: {
-        epicId: epic.id,
-        key: "FOR-104",
-        title: "Persist column order with a fractional index",
-        description: "One row written per drag instead of renumbering a column.",
-        acceptanceCriteria: ["A drag writes exactly one row"],
-        fileScope: ["src/lib/ordering"],
-        storyPoints: 3,
-        status: "running",
-        stage: 5,
-        position: 3000,
-        costCents: 88,
-      },
-    }),
-    prisma.ticket.create({
-      data: {
-        epicId: epic.id,
-        key: "FOR-105",
-        title: "Drag handle hit area on touch devices",
-        description: "Larger hit target for the drag affordance.",
-        acceptanceCriteria: ["Handle is at least 44px on touch"],
-        fileScope: ["src/components/board/card.tsx"],
-        storyPoints: 2,
-        status: "review",
-        stage: 7,
-        position: 4000,
-        prNumber: 42,
-        prUrl: "https://github.com/example/formic/pull/42",
-        costCents: 31,
-      },
-    }),
-    prisma.ticket.create({
-      data: {
-        epicId: epic.id,
-        key: "FOR-103",
-        title: "Announce card moves to screen readers",
-        description: "Live region announcing drag results.",
-        acceptanceCriteria: ["Moves are announced once, not twice"],
-        fileScope: ["src/lib/a11y"],
-        storyPoints: 2,
-        status: "failed",
-        stalledIn: "todo",
-        stage: 5,
-        position: 5000,
-        blockedReason:
-          "Coder agent edited outside its file scope (src/app/page.tsx)",
-        attempts: 2,
-        costCents: 42,
-      },
-    }),
-  ]);
-
-  // FOR-101 blocks FOR-103.
-  const roving = tickets.find((t) => t.key === "FOR-101");
-  const announce = tickets.find((t) => t.key === "FOR-103");
-  if (roving && announce) {
-    await prisma.ticketDependency.create({
-      data: { ticketId: announce.id, dependsOnTicketId: roving.id },
     });
+    ids.set(c.id, epic.id);
   }
 
-  console.log(`Seeded project ${project.id}: 3 epics, ${tickets.length} tickets.`);
+  const tickets = FIXTURE_CARDS.filter((c) => c.kind === "ticket");
+  for (const c of tickets) {
+    const detail = FIXTURE_TICKET_DETAILS[c.id];
+    const ticket = await prisma.ticket.create({
+      data: {
+        epicId: ids.get(c.epicId!)!,
+        key: c.key,
+        title: c.title,
+        description: detail?.description ?? "",
+        acceptanceCriteria: detail?.acceptanceCriteria ?? [],
+        plan: detail?.plan as never,
+        fileScope: c.fileScope,
+        size: c.size ?? "M",
+        storyPoints: c.storyPoints,
+        status: c.status,
+        stalledIn: c.stalledIn,
+        stage: c.stage,
+        position: c.position,
+        prNumber: c.prNumber,
+        prUrl: c.prUrl,
+        blockedReason: c.blockedReason,
+        costCents: c.costCents,
+        mergedAt: date(c.mergedAt),
+        mergePoints: c.mergePoints,
+        createdAt: date(c.createdAt),
+      },
+    });
+    ids.set(c.id, ticket.id);
+  }
+
+  // Dependencies after every ticket exists, so order in the fixture is free.
+  for (const c of tickets) {
+    for (const dep of c.dependsOn) {
+      await prisma.ticketDependency.create({
+        data: { ticketId: ids.get(c.id)!, dependsOnTicketId: ids.get(dep)! },
+      });
+    }
+  }
+
+  console.log(`Seeded project ${project.id}: ${ids.size - tickets.length} epics, ${tickets.length} tickets.`);
 }
