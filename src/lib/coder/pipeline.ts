@@ -52,7 +52,7 @@ import { askForScope, hasKeptWork, takeKeptWork, widenScope } from "./scope-requ
  * dispose the sandbox however it ends.
  */
 
-/** Stage 5 is Code Run, stage 6 is PR Opened. See docs/tasks/README.md. */
+/** Stage 5 is Code Run, stage 6 is PR Opened. */
 const STAGE_CODE_RUN = 5;
 const STAGE_PR_OPEN = 6;
 
