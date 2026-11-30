@@ -30,6 +30,12 @@ describe("reportedLimit", () => {
     expect(reportedLimit(`${rejected}\n${claudeLog("allowed", 1790188200, "x")}`)).toEqual({ limited: false, until: null });
   });
 
+  it("reads the event from a GitLab trace, timestamped and coloured", () => {
+    const event = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1790188200 }, uuid: "u", session_id: "s" });
+    expect(reportedLimit(`2026-09-23T15:41:32.522007Z 00O \u001b[0K${event}`)?.limited).toBe(true);
+    expect(reportedLimit(`\u001b[0K${event}`)?.limited).toBe(true);
+  });
+
   it("does not count a rejection carried by paid overage", () => {
     const line = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", isUsingOverage: true }, uuid: "u", session_id: "s" });
     expect(reportedLimit(line)).toEqual({ limited: false, until: null });
