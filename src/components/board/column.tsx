@@ -165,15 +165,15 @@ export const Column = memo(function Column({
       <div data-tour={agent ? undefined : "column-head"} className="flex items-center gap-2 px-0.5">
         <span
           aria-hidden
-          className={cn("size-1.5 rounded-full", dot.color, dot.live && "pulse-dot")}
+          className={cn("size-1.5 shrink-0 rounded-full", dot.color, dot.live && "pulse-dot")}
         />
-        <h2 className="text-ink text-[11px] font-semibold tracking-[0.1em] uppercase">
+        <h2 className="text-ink truncate text-[11px] whitespace-nowrap font-semibold tracking-[0.1em] uppercase">
           {COLUMN_LABELS[id]}
         </h2>
         <CoinBadge
           ground="cream"
           title={hidesSome ? `${count} of ${total} cards` : `${count} cards`}
-          className="text-[10px] tabular-nums"
+          className="shrink-0 text-[10px] tabular-nums"
         >
           {String(count).padStart(2, "0")}
         </CoinBadge>

@@ -340,6 +340,10 @@ preview-iframe placeholder, merged PR links, and Approve & deploy / Request chan
 replaced by a 52px "Advance card" floating button; drawers become full-screen bottom sheets. All
 touch targets ≥44px. No fake status bar — the real one renders over this.
 
+**Tablet (768–1279px).** Columns keep a 240px minimum and the row scrolls sideways with
+scroll-snap to the board padding; a cream fade marks each edge with more content. The board
+uses `p-4 pb-0` and `gap-3` so columns reach the ambient drawer. Scrolling locks during a drag.
+
 **Colony.** Not a page: a layer over the board. The nest button in the header opens a 400px
 popover (a bottom-aligned dialog "Colony" above the ambient drawer) with rank octagon (LV, rank in
 Newsreader, XP bar), bug shapes and colours as locked/unlocked swatches ("unlocks at level N"), the
