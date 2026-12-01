@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ id: string }> };
 
 /**
- * The commits on the base branch, and whether that history makes the project
+ * The commits on the base branch when the project joined Formic, and whether that history makes the project
  * established. Null when GitHub cannot be reached or there is no repository:
  * the count is a hint for the owner, not something to fail the read over.
  */
@@ -29,7 +29,7 @@ async function countBaseCommits(project: ProjectSummary): Promise<number | null>
   if (!project.repoFullName) return null;
   try {
     const { repoToken } = await credentialsForProject(project);
-    return await vcs(project.repoFullName, repoToken).countCommits(project.baseBranch);
+    return await vcs(project.repoFullName, repoToken).countCommits(project.baseBranch, project.createdAt);
   } catch {
     return null;
   }
