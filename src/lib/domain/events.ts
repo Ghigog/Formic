@@ -44,10 +44,11 @@ export type FormicEvent =
       reason: string;
     }
   | {
-      /** A Queen was placed on a card. */
+      /** A Queen was placed on a card, or taken off it. */
       type: "card.queen";
       cardId: string;
       kind: "epic" | "ticket";
+      placed: boolean;
     }
   | {
       type: "epic.prd";

@@ -14,8 +14,9 @@ export function QueenPanel({ card, onChanged }: { card: BoardCard; onChanged: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const shown = card.kind === "ticket" && columnFor(card.status, card.stalledIn) === "todo";
+  const canAdd = card.kind === "ticket" && columnFor(card.status, card.stalledIn) === "todo";
   const hasQueen = !!card.queen;
+  const shown = canAdd || hasQueen;
 
   useEffect(() => {
     if (!shown || hasQueen) return;

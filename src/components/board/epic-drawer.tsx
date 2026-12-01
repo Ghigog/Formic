@@ -29,6 +29,7 @@ import { columnFor, COLUMN_LABELS, isStalled } from "@/lib/domain/status";
 import { LIFECYCLE_STAGES } from "@/lib/domain/stages";
 import { EpicTimeline } from "./epic-timeline";
 import { CardTokens } from "./card-tokens";
+import { QueenPanel } from "./queen-panel";
 
 interface EpicDetail {
   epic: BoardCard | null;
@@ -353,6 +354,15 @@ export function EpicDrawer({
                 >
                   Generate showcase
                 </button>
+              )}
+              {epic && (
+                <QueenPanel
+                  card={epic}
+                  onChanged={() => {
+                    void load();
+                    onChanged?.();
+                  }}
+                />
               )}
               {epic && (
                 <button

@@ -44,7 +44,7 @@ describe("POST /api/queens", () => {
     expect(res.status).toBe(201);
     expect((await res.json()).unspent).toBe(0);
     expect(repo.placeQueen).toHaveBeenCalledWith("p-1", "t-1", "ticket");
-    expect(publish).toHaveBeenCalledWith("p-1", { type: "card.queen", cardId: "t-1", kind: "ticket" });
+    expect(publish).toHaveBeenCalledWith("p-1", { type: "card.queen", cardId: "t-1", kind: "ticket", placed: true });
   });
 
   it("rejects it, storing nothing, when none is unspent", async () => {
@@ -115,7 +115,7 @@ describe("DELETE /api/queens", () => {
     repo.clearQueen.mockResolvedValue(true);
     expect((await del("t-1")).status).toBe(200);
     expect(repo.clearQueen).toHaveBeenCalledWith("t-1");
-    expect(publish).toHaveBeenCalledWith("p-1", { type: "card.queen", cardId: "t-1", kind: "ticket" });
+    expect(publish).toHaveBeenCalledWith("p-1", { type: "card.queen", cardId: "t-1", kind: "ticket", placed: false });
   });
 
   it("answers 409 and publishes nothing when the card has no Queen", async () => {

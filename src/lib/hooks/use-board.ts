@@ -87,7 +87,7 @@ export function useBoard(
           break;
 
         case "card.queen":
-          setCards((prev) => prev.map((c) => (c.id === event.cardId ? { ...c, queen: true } : c)));
+          setCards((prev) => prev.map((c) => (c.id === event.cardId ? { ...c, queen: event.placed } : c)));
           break;
 
         case "card.chat":

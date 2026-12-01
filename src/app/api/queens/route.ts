@@ -59,7 +59,7 @@ async function postHandler(req: NextRequest) {
   // The work the Queen starts runs on the keys of whoever placed her.
   await startedBy(card.id);
 
-  await publish(project.id, { type: "card.queen", cardId: card.id, kind: card.kind });
+  await publish(project.id, { type: "card.queen", cardId: card.id, kind: card.kind, placed: true });
   // JSON cannot carry Infinity: at the top level the count is a flag instead.
   const unlimited = isMaxLevel(level);
   return Response.json({ queen, unspent: unlimited ? 0 : unspent - 1, unlimited }, { status: 201 });
@@ -79,6 +79,6 @@ async function deleteHandler(req: NextRequest) {
   if (!card) return Response.json({ error: "Not found" }, { status: 404 });
   if (!(await repo.clearQueen(card.id))) return Response.json({ error: "It has no Queen." }, { status: 409 });
 
-  await publish(project.id, { type: "card.queen", cardId: card.id, kind: card.kind });
+  await publish(project.id, { type: "card.queen", cardId: card.id, kind: card.kind, placed: false });
   return Response.json({ ok: true });
 }
