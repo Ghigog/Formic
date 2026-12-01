@@ -9,7 +9,9 @@ import {
   type DropResult,
 } from "@hello-pangea/dnd";
 import { cn } from "@/components/ui/cn";
+import { flushSync } from "react-dom";
 import { Column, columnCount } from "./column";
+import { columnFold } from "./fold";
 import { EMPTY_VIEW, type ColumnView } from "./view";
 import {
   emptyCollapsedEpics,
@@ -255,6 +257,10 @@ export function Board({
   );
   /** The column under a dragged card, for its sounds. Not state: a drag must not re-render the board. */
   const dragOver = useRef<ColumnId | null>(null);
+  // Empty columns tapped open this visit; memory only, so a reload folds them again.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<ColumnId>>(new Set());
+  /** True from before the lift is measured: auto rails widen to full wells first. */
+  const [lifting, setLifting] = useState(false);
   /**
    * The columns as last rendered before a drag began, held until it ends.
    * Agents stream status and progress over SSE while they work, and a tick
@@ -536,6 +542,7 @@ export function Board({
         accepts: (cardId: string) => boolean;
         onToggleCollapse: (epicId: string) => void;
         onNewItem: () => void;
+        onUnfold: () => void;
         onAssign: (presetId: string | null) => Promise<void> | undefined;
         onEdit: (preset: AgentPreset | null) => void;
       }
@@ -559,6 +566,7 @@ export function Board({
         },
         onToggleCollapse: (epicId) => latest.current.toggleCollapse(col, epicId),
         onNewItem: () => latest.current.onNewItem(col as CaptureColumn),
+        onUnfold: () => setUnfolded((prev) => new Set(prev).add(col)),
         onAssign: (presetId) => latest.current.agents?.onAssign(col, presetId),
         onEdit: (preset) => latest.current.agents?.onEdit(col, preset),
       };
@@ -612,6 +620,13 @@ export function Board({
       extras={extras}
       bare={isMobile}
       className={isTablet ? "snap-start min-w-60 flex-1" : undefined}
+      fold={columnFold({
+        tablet: isTablet,
+        empty: columnCount(byColumn[col], col) === 0,
+        tapped: unfolded.has(col),
+        manual: views[col].collapsed,
+      })}
+      onUnfold={handlers[col].onUnfold}
       collapsed={collapsed[col]}
       view={views[col]}
       onViewChange={handlers[col].onViewChange}
@@ -653,6 +668,9 @@ export function Board({
     columnElements
   );
 
+  // Before the library measures the lists: widen auto rails to full wells.
+  const onBeforeCapture = () => flushSync(() => setLifting(true));
+
   const onDragStart = (start: DragStart) => {
     dragOver.current = start.source.droppableId as ColumnId;
     dragGuard.current = "active";
@@ -678,6 +696,7 @@ export function Board({
     (result: DropResult) => {
       dragOver.current = null;
       dragGuard.current = Date.now();
+      setLifting(false);
       setDragSnapshot(null);
       setDraggedId(null);
       const { source, destination, draggableId } = result;
@@ -876,14 +895,15 @@ export function Board({
       )}
 
       <CardEnvContext.Provider value={cardEnv}>
-      <DragDropContext onDragStart={onDragStart} onDragUpdate={onDragUpdate} onDragEnd={onDragEnd}>
+      <DragDropContext onBeforeCapture={onBeforeCapture} onDragStart={onDragStart} onDragUpdate={onDragUpdate} onDragEnd={onDragEnd}>
         <main
           data-colony="board"
+          data-dragging={lifting || undefined}
           onTouchStart={isMobile ? onSwipeStart : undefined}
           onTouchEnd={isMobile ? onSwipeEnd : undefined}
           onTouchCancel={isMobile ? () => (swipeStart.current = null) : undefined}
           className={cn(
-            "relative flex min-h-0 flex-1",
+            "group/board relative flex min-h-0 flex-1",
             !ready && "invisible opacity-0",
             ready && !reducedMotion && "transition-opacity duration-150",
             isMobile

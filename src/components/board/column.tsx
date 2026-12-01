@@ -73,6 +73,9 @@ interface ColumnProps {
    */
   pending?: ReadonlySet<string>;
   leaving?: { id: string; direction: "forward" | "back" } | null;
+  /** A slim rail instead of the column; the board decides (see fold.ts). */
+  fold?: "manual" | "auto" | null;
+  onUnfold?: () => void;
   className?: string;
 }
 
@@ -93,6 +96,8 @@ export const Column = memo(function Column({
   onShowcase,
   pending,
   leaving,
+  fold,
+  onUnfold,
   className,
 }: ColumnProps) {
   const dot = COLUMN_DOT[id];
@@ -149,6 +154,64 @@ export const Column = memo(function Column({
           if (!out.delete(epicId)) out.add(epicId);
           return out;
         });
+
+  if (fold) {
+    const unfold = () =>
+      fold === "manual" ? onViewChange?.({ ...view, collapsed: false }) : onUnfold?.();
+    return (
+      <section
+        aria-label={COLUMN_LABELS[id]}
+        data-tour="column"
+        data-fold={fold}
+        className={cn(
+          "bg-column border-column-line relative w-14 flex-none rounded-xl border",
+          "transition-[width,min-width,flex-grow] duration-200 ease-out motion-reduce:transition-none",
+          fold === "auto" &&
+            "group-data-[dragging]/board:min-w-60 group-data-[dragging]/board:flex-1 group-data-[dragging]/board:transition-none",
+          "snap-start",
+        )}
+      >
+        {fold === "auto" && (
+          <Droppable droppableId={id} isDropDisabled={viewActive}>
+            {(provided, snapshot) => (
+              <ul
+                ref={provided.innerRef}
+                {...provided.droppableProps}
+                data-column-list
+                className={cn(
+                  // A full well only while a card is held; the button covers it at rest.
+                  "absolute inset-0 flex flex-col overflow-hidden rounded-xl p-2 opacity-0 group-data-[dragging]/board:opacity-100",
+                  snapshot.isDraggingOver &&
+                    (snapshot.draggingOverWith && accepts && !accepts(snapshot.draggingOverWith)
+                      ? "bg-crimson/5 outline-crimson outline-[1.5px] -outline-offset-[1.5px] outline-dashed"
+                      : "bg-terracotta/6 outline-terracotta outline-[1.5px] -outline-offset-[1.5px] outline-dashed"),
+                )}
+              >
+                {provided.placeholder}
+              </ul>
+            )}
+          </Droppable>
+        )}
+        <button
+          type="button"
+          aria-label={`Unfold ${COLUMN_LABELS[id]}`}
+          onClick={unfold}
+          className="absolute inset-0 flex min-h-11 min-w-11 flex-col items-center gap-2 rounded-xl py-3 group-data-[dragging]/board:hidden"
+        >
+          <span
+            aria-hidden
+            className={cn("size-1.5 shrink-0 rounded-full", dot.color, dot.live && "pulse-dot")}
+          />
+          <CoinBadge ground="cream" title={`${total} cards`} className="shrink-0 text-[10px] tabular-nums">
+            {String(total).padStart(2, "0")}
+          </CoinBadge>
+          <span className="text-ink text-[11px] font-semibold tracking-[0.1em] whitespace-nowrap uppercase [writing-mode:vertical-rl]">
+            {COLUMN_LABELS[id]}
+          </span>
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section
