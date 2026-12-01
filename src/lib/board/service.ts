@@ -115,6 +115,8 @@ async function whatIsWrong(
   return null;
 }
 
+const PULLED_BACK_REASON = "Pulled back to edit. The Queen waits until it goes back to In Progress.";
+
 export async function applyTransition(
   projectId: string,
   t: CardTransition,
@@ -127,6 +129,8 @@ export async function applyTransition(
     return { ok: false, reason: "That card no longer exists.", revertTo: t.from };
   }
 
+  // The repository may hand back the card it then moves, so read this now.
+  const wasStalled = isStalled(card.status);
   const shown = columnOf(card);
   // Where it really is: a misplaced card's status never changed.
   const home = columnFor(card.status, card.stalledIn);
@@ -238,6 +242,35 @@ export async function applyTransition(
       return { ok: true, status: "merged", runId: null };
     }
     return { ok: false, reason: said, revertTo: shown };
+  }
+
+  // A person pulling a blocked or failed ticket back to To Do is editing it,
+  // not resolving the block: it stays stalled (so its Epic's Queen stays
+  // paused) and nothing starts until it is sent forward again.
+  if (card.kind === "ticket" && t.actor === "user" && t.to === "todo" && isStalled(card.status)) {
+    const position = await placeAmong(projectId, "todo", card, t.position);
+    await repo.move({
+      cardId: card.id,
+      kind: "ticket",
+      status: card.status,
+      stalledIn: "todo",
+      position,
+      detached,
+      misplaced: null,
+    });
+    await repo.rebalanceColumn(projectId, "todo");
+    await repo.updateTicket(card.id, { blockedReason: PULLED_BACK_REASON });
+    await publish(projectId, {
+      type: "card.status",
+      cardId: card.id,
+      kind: "ticket",
+      status: card.status,
+      stalledIn: "todo",
+      stage: card.stage,
+      blockedReason: PULLED_BACK_REASON,
+    });
+    await separateIfDroppedAlone();
+    return { ok: true, status: card.status, runId: null };
   }
 
   // Somewhere it cannot work: it lands there anyway, as the person asked,
@@ -450,6 +483,11 @@ export async function applyTransition(
       const pull = await vcs(project.repoFullName, creds.repoToken).pullRequest(prNumber);
       await boardPorts().review.reviewPullRequest(projectId, prNumber, pull.headSha);
     }, `review for ${card.key}`);
+  }
+
+  // Sent forward after being pulled back, it no longer holds its Epic's Queen.
+  if (card.kind === "ticket" && t.actor === "user" && t.to === "in_progress" && wasStalled) {
+    await advanceQueens(projectId);
   }
 
   return { ok: true, status, runId: null };

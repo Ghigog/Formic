@@ -130,8 +130,9 @@ export async function publish(
 /**
  * Whether an event can let a Queen start something: one is placed, something
  * merges, a pull request opens (a ticket can build on an open one, see
- * src/lib/domain/stack.ts), or a ticket comes back to To Do, which is how a
- * person resolves a blocked or failed one that was stopping the Queen.
+ * src/lib/domain/stack.ts), or a ticket comes back to To Do. A person
+ * resumes a blocked or failed one by sending it into In Progress, which
+ * applyTransition follows with advanceQueens itself.
  */
 export function movesQueens(event: FormicEvent): boolean {
   if (event.type === "card.queen") return true;

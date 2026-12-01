@@ -6,7 +6,7 @@ import { approve, markMergedExternally, resetPullRequestSweep, reviewPullRequest
 import { resetMergeLanes } from "@/lib/review/lane";
 import { settleLaunched, startRun } from "@/lib/agents/pipeline";
 import { savePreset } from "@/lib/agents/presets";
-import { createTodoItem, redraftTicket } from "@/lib/board/service";
+import { applyTransition, createTodoItem, redraftTicket, advanceQueens } from "@/lib/board/service";
 import { startQueued } from "@/lib/board/queue";
 import { orderNewEpic } from "@/lib/board/epic-order";
 import { resetAgents, setAgents } from "@/lib/agents/registry";
@@ -649,5 +649,45 @@ describe("a usage limit on a busy board", () => {
     // Seen working, the mark lifts whatever set it.
     await workedOn(PROJECT, sibling.id);
     expect(await until()).toEqual([null, null]);
+  });
+});
+
+describe("a Queen on a board where a blocked ticket is pulled back to edit", () => {
+  it("keeps the Epic paused and the ticket stopped until it is sent forward", async () => {
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer: new ApprovingReviewer(), showcase: new MockShowcaseAgent() });
+    const repo = repository();
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const base = { epicId: epic.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };
+    const [blocked, sibling] = await repo.createTickets([
+      { ...base, key: "Q-1", title: "Blocked", fileScope: ["docs/q1"], position: 1 },
+      { ...base, key: "Q-2", title: "Sibling", fileScope: ["docs/q2"], position: 2 },
+    ]);
+    await repo.move({ cardId: blocked!.id, kind: "ticket", status: "blocked", stalledIn: "in_progress", position: 1 });
+    await repo.updateTicket(sibling!.id, { status: "ready", stage: 3 });
+    await repo.placeQueen(PROJECT, epic.id, "epic");
+    const statusOf = async (id: string) => (await repo.cardById(id))!;
+
+    await advanceQueens(PROJECT);
+    expect((await statusOf(sibling!.id)).status).toBe("ready");
+
+    const move = (from: "in_progress" | "todo", to: "in_progress" | "todo") =>
+      applyTransition(PROJECT, { cardId: blocked!.id, kind: "ticket", from, to, position: 1, actor: "user" });
+    expect((await move("in_progress", "todo")).ok).toBe(true);
+    await advanceQueens(PROJECT);
+    const pulled = await statusOf(blocked!.id);
+    expect(pulled.status).toBe("blocked");
+    expect(pulled.stalledIn).toBe("todo");
+    expect((await statusOf(sibling!.id)).status).toBe("ready");
+    expect(coder.started).toEqual([]);
+
+    // Reordering within To Do keeps it stalled.
+    await move("todo", "todo");
+    expect((await statusOf(blocked!.id)).status).toBe("blocked");
+
+    expect((await move("todo", "in_progress")).ok).toBe(true);
+    await until(async () => coder.started.includes("Q-1") && coder.started.includes("Q-2"), "both tickets started");
+    expect((await statusOf(blocked!.id)).status).toBe("running");
+    coder.release();
   });
 });
