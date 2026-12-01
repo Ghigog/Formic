@@ -633,14 +633,21 @@ function EnteredAt({ card, column }: { card: BoardCard; column: ColumnId }) {
     <time
       dateTime={card.enteredAt}
       title={at.toLocaleString("en-US", { dateStyle: "full", timeStyle: "long" })}
-      className="text-muted font-mono text-[10px] whitespace-nowrap"
+      className="text-muted font-mono text-[10px]"
     >
-      {column === "done" ? `Done ${short}` : short}
+      {/* Wraps between the parts, never inside one. */}
+      {column === "done" && <span className="whitespace-nowrap">Done </span>}
+      {short.split(/(?<=,) /).map((part, i) => (
+        <span key={i} className="whitespace-nowrap">
+          {i > 0 && " "}
+          {part}
+        </span>
+      ))}
       {column !== "done" &&
         (card.workingSince ? (
-          <> <WorkTimer since={card.workingSince} /></>
+          <> <span className="whitespace-nowrap"><WorkTimer since={card.workingSince} /></span></>
         ) : (
-          inColumn != null && <span> {formatDuration(Math.max(0, inColumn))}</span>
+          inColumn != null && <> <span className="whitespace-nowrap">{formatDuration(Math.max(0, inColumn))}</span></>
         ))}
     </time>
   );
@@ -1228,11 +1235,11 @@ function ChildRow({ card, column }: { card: BoardCard; column: ColumnId }) {
     <div
       data-tid={card.id}
       className={cn(
-        "border-line relative isolate flex h-[120px] flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]",
+        "border-line relative isolate flex h-[120px] min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]",
         blocked || failed ? "bg-nested-muted" : "bg-card",
       )}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span
           aria-hidden
           className={cn(
@@ -1280,9 +1287,9 @@ function MergedRow({ card, extras }: { card: BoardCard; extras: CardExtras }) {
   return (
     <div
       data-tid={card.id}
-      className="bg-nested border-line flex flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]"
+      className="bg-nested border-line flex min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]"
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span aria-hidden className="bg-jade size-[5px] shrink-0 rounded-full" />
         <CardTypeTag card={card} />
         <CardQueenMark card={card} />
@@ -1291,7 +1298,14 @@ function MergedRow({ card, extras }: { card: BoardCard; extras: CardExtras }) {
           {card.title}
         </h4>
       </div>
-      <span className="text-muted font-mono text-[10px]">{trail}</span>
+      <span className="text-muted font-mono text-[10px]">
+        {trail.split(" · ").map((part, i) => (
+          <span key={part} className="whitespace-nowrap">
+            {i > 0 && " · "}
+            {part}
+          </span>
+        ))}
+      </span>
     </div>
   );
 }
@@ -1466,7 +1480,7 @@ export const EpicGroup = memo(function EpicGroup({
           className={cn(
             // A long list scrolls inside the group, so one big Epic does not
             // push everything else in the column out of reach.
-            "group scroll-area relative max-h-[min(420px,55dvh)]",
+            "group scroll-area relative max-h-[min(420px,55dvh)] overflow-x-hidden",
             done ? "bg-card p-3" : "bg-nested py-3 pr-3 pl-8",
           )}
         >
@@ -1477,7 +1491,7 @@ export const EpicGroup = memo(function EpicGroup({
               )}
             />
           )}
-          <div className="flex flex-col [&>div:not(:last-child)]:mb-2">
+          <div className="flex min-w-0 flex-col [&>div:not(:last-child)]:mb-2">
             {tickets.map((child, i) => (
               <Draggable
                 key={child.id}
