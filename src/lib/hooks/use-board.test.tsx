@@ -44,8 +44,11 @@ describe("useBoard", () => {
   it("folds events into cards, extras and stats", () => {
     const { result } = renderHook(() => useBoard([card("c1", "T-1")], stats));
 
-    send({ type: "card.queen", cardId: "c1", kind: "ticket" });
+    send({ type: "card.queen", cardId: "c1", kind: "ticket", placed: true });
     expect(result.current.cards[0]!.queen).toBe(true);
+
+    send({ type: "card.queen", cardId: "c1", kind: "ticket", placed: false });
+    expect(result.current.cards[0]!.queen).toBe(false);
 
     send({ type: "ci.status", ticketId: "c1", state: "passing" });
     expect(result.current.extras.c1?.ci).toBe("passing");
