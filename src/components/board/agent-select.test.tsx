@@ -167,3 +167,17 @@ describe("AgentSelect allowance line", () => {
     expect(bar).toHaveStyle({ width: "100%" });
   });
 });
+
+describe("AgentSelect trigger in the tablet band", () => {
+  it("hides the name first when narrow, then truncates the model tag", () => {
+    render(
+      <AgentSelect slot="todo" presets={[]} selected={preset({ name: "Coder" })} onAssign={vi.fn()} onEdit={vi.fn()} />,
+    );
+    const trigger = screen.getByRole("button", { name: /Change/ });
+    expect(trigger).toHaveClass("@container/agent", "h-11", "xl:h-8");
+    expect(screen.getByText("Coder")).toHaveClass("md:max-xl:@max-[200px]/agent:hidden");
+    const model = trigger.querySelector("span.font-mono") as HTMLElement;
+    expect(model).toHaveClass("min-w-0", "truncate");
+    expect(model).not.toHaveClass("shrink-0");
+  });
+});

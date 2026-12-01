@@ -116,7 +116,7 @@ export function AgentSelect({
             : `${shown} ${detail}. ${name}. Change`
         }
         className={cn(
-          "bg-card relative flex h-11 w-full items-center gap-1.5 overflow-hidden rounded-md border px-2 md:h-8 text-left text-[11px] transition-colors",
+          "bg-card @container/agent relative flex h-11 w-full items-center gap-1.5 overflow-hidden rounded-md border px-2 xl:h-8 text-left text-[11px] transition-colors",
           "border-line hover:border-clay",
         )}
       >
@@ -136,8 +136,8 @@ export function AgentSelect({
         ) : (
           <>
             {selected ? <ProviderLogo provider={selected.provider} size={14} /> : <AgentIcon />}
-            <span className="text-ink min-w-0 flex-1 truncate font-medium">{shown}</span>{" "}
-            <span className="text-muted shrink-0 font-mono text-[10px]">{detail}</span>
+            <span className="text-ink min-w-0 flex-1 truncate font-medium md:max-xl:@max-[200px]/agent:hidden">{shown}</span>{" "}
+            <span className="text-muted min-w-0 truncate font-mono text-[10px]">{detail}</span>
           </>
         )}
         <Chevron />
