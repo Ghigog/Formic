@@ -9,6 +9,10 @@ describe("movesQueens", () => {
     for (const s of ["merged", "review", "ready", "waiting"]) expect(movesQueens(status(s))).toBe(true);
   });
 
+  it("leaves sending a pulled-back ticket forward to applyTransition", () => {
+    for (const s of ["queued", "running"]) expect(movesQueens(status(s))).toBe(false);
+  });
+
   it("does not move while a ticket runs, blocks or fails", () => {
     for (const s of ["running", "blocked", "failed"]) expect(movesQueens(status(s))).toBe(false);
   });
