@@ -137,6 +137,27 @@ describe("EpicDrawer", () => {
     });
   });
 
+  it("removes the Epic's Queen with a DELETE for its id", async () => {
+    const calls: { method?: string; body?: string }[] = [];
+    const onChanged = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/attachments")) return Response.json({ attachments: [] });
+        if (url === "/api/queens") {
+          calls.push({ method: init?.method, body: String(init?.body) });
+          return Response.json({ ok: true });
+        }
+        return Response.json(detail({ epic: { ...epic, queen: true } }));
+      }),
+    );
+    render(<EpicDrawer epicId="e-1" onClose={() => {}} onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Queen" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(calls).toEqual([{ method: "DELETE", body: JSON.stringify({ cardId: "e-1" }) }]);
+  });
+
   describe("archiving", () => {
     function openWith(archive: () => Response | Promise<Response>) {
       const onClose = vi.fn();

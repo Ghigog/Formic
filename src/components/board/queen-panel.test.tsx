@@ -46,6 +46,18 @@ describe("the queen panel", () => {
     expect(screen.queryByRole("button", { name: "Add Queen" })).toBeNull();
   });
 
+  it("shows Remove Queen on an in-progress ticket and on an Epic, but no Add Queen outside To Do", () => {
+    serve(1);
+    const { unmount } = render(
+      <QueenPanel card={makeCard({ status: "running", stalledIn: null, queen: true })} onChanged={() => {}} />,
+    );
+    expect(screen.getByRole("button", { name: "Remove Queen" })).toBeTruthy();
+    unmount();
+    render(<QueenPanel card={makeCard({ kind: "epic", status: "running", queen: true })} onChanged={() => {}} />);
+    expect(screen.getByRole("button", { name: "Remove Queen" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add Queen" })).toBeNull();
+  });
+
   it("deletes the Queen on clicking Remove Queen and reports the change", async () => {
     const calls: { method?: string; body: unknown }[] = [];
     vi.stubGlobal(
