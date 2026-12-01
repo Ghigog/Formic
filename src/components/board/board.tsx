@@ -257,6 +257,10 @@ export function Board({
   );
   /** The column under a dragged card, for its sounds. Not state: a drag must not re-render the board. */
   const dragOver = useRef<ColumnId | null>(null);
+  // Empty columns tapped open this visit; memory only, so a reload folds them again.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<ColumnId>>(new Set());
+  /** True from before the lift is measured: auto rails widen to full wells first. */
+  const [lifting, setLifting] = useState(false);
   /**
    * The columns as last rendered before a drag began, held until it ends.
    * Agents stream status and progress over SSE while they work, and a tick
@@ -270,10 +274,6 @@ export function Board({
    * snapshot for the life of the drag keeps any such update from touching
    * that subtree until the gesture is over.
    */
-  // Empty columns tapped open this visit; memory only, so a reload folds them again.
-  const [unfolded, setUnfolded] = useState<ReadonlySet<ColumnId>>(new Set());
-  /** True from before the lift is measured: auto rails widen to full wells first. */
-  const [lifting, setLifting] = useState(false);
   const [dragSnapshot, setDragSnapshot] = useState<React.ReactNode | null>(null);
   /** The card being dragged, for which edge zones to offer. */
   const [draggedId, setDraggedId] = useState<string | null>(null);
