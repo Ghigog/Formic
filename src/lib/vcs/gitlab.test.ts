@@ -116,6 +116,14 @@ describe("files and branches", () => {
   });
 });
 
+describe("countCommits", () => {
+  it("counts only commits up to `until`", async () => {
+    on("GET", /^\/repository\/commits/, [{ id: "a" }, { id: "b" }]);
+    expect(await client().countCommits("main", new Date("2026-01-02T03:04:05.000Z"))).toBe(2);
+    expect(calls[0]!.path).toContain("&until=2026-01-02T03:04:05.000Z");
+  });
+});
+
 describe("merge requests", () => {
   it("reads a merge request as a pull request, with GitLab's merge status as mergeability", async () => {
     on("GET", /^\/merge_requests\/4$/, mr());

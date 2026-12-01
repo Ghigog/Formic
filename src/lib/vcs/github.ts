@@ -922,12 +922,12 @@ export class GitHubClient implements VcsClient {
     }
   }
 
-  async countCommits(branch: string): Promise<number> {
+  async countCommits(branch: string, until?: Date): Promise<number> {
     // One commit a page, so the last page's number is the count.
     try {
       const { headers, data } = await this.requestWithHeaders<unknown[]>(
         "GET",
-        `/commits?sha=${encodeURIComponent(branch)}&per_page=1`,
+        `/commits?sha=${encodeURIComponent(branch)}&per_page=1${until ? `&until=${until.toISOString()}` : ""}`,
       );
       const last = /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(headers.get("link") ?? "");
       return last ? Number(last[1]) : data.length;

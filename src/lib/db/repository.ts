@@ -586,6 +586,8 @@ export interface ProjectSummary {
   unlockAllSentinels: boolean;
   /** When the offer to unlock every Sentinel was dismissed or taken up. Null: still on offer. */
   unlockAllOfferDismissedAt: Date | null;
+  /** When the project joined Formic; the history before it is what it brought in. */
+  createdAt: Date;
   /** How the colony is capped: "auto" (by level), "manual" (colonySize) or "off". */
   colonyMode: "auto" | "manual" | "off";
   /** The most Coder Agents the board runs at once in "manual" mode, scouts included. Null otherwise. */

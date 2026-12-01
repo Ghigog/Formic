@@ -1069,6 +1069,12 @@ describe("GitHubClient.countCommits", () => {
     expect(calls[0]!.url).toContain("/commits?sha=main&per_page=1");
   });
 
+  it("counts only commits up to `until`", async () => {
+    const calls = stubFetch(() => Response.json([{}]));
+    await client().countCommits("main", new Date("2026-01-02T03:04:05.000Z"));
+    expect(calls[0]!.url).toContain("&until=2026-01-02T03:04:05.000Z");
+  });
+
   it("counts the single page when there is no Link header", async () => {
     stubFetch(() => Response.json([{}]));
     expect(await client().countCommits("main")).toBe(1);

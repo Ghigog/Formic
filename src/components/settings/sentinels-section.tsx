@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * Whether this project has everything the levels unlock, without earning the
@@ -12,6 +12,19 @@ export function SentinelsSection({ projectId, initial }: { projectId: string; in
   const [on, setOn] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Null while the request is in flight, so the card never flashes in.
+  const [established, setEstablished] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void fetch(`/api/projects/${projectId}`, { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ established?: boolean }>) : null))
+      .then((body) => live && setEstablished(!!body?.established))
+      .catch(() => live && setEstablished(false));
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
 
   async function change(next: boolean) {
     setBusy(true);
@@ -28,6 +41,9 @@ export function SentinelsSection({ projectId, initial }: { projectId: string; in
     }
     setOn(next);
   }
+
+  // Only a project that brought in a long history is offered the skip; one that is already on can always switch off.
+  if (!on && !established) return null;
 
   return (
     <section id="sentinels" className="bg-card border-line scroll-mt-4 rounded-xl border p-4">
