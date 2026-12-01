@@ -99,6 +99,9 @@ echo "FORMIC_MCP_CONFIG=$RUNNER_TEMP/formic-mcp.json" >> "$FORMIC_ENV_OUT"
 git config user.name > /dev/null || git config user.name "Formic PM"
 git config user.email > /dev/null || git config user.email formic-agent@users.noreply.github.com`;
 
+/** A PM turn's whole reply: every top-level assistant text, not only the `result` event's last one. */
+export const SESSION_REPLY_JQ = String.raw`jq -Rrsj '[split("\n")[] | fromjson? | select(.type == "assistant" and .parent_tool_use_id == null) | .message.content[]? | select(.type == "text") | .text] | join("\n\n")'`;
+
 /**
  * The script that hands the PM's session back when Claude Code has finished,
  * whatever happened: the session file (gzipped, base64) and the branch the
@@ -106,9 +109,6 @@ git config user.email > /dev/null || git config user.email formic-agent@users.no
  * never the run's failure: the reply still reaches the chat, and the next
  * turn falls back to Formic's summary.
  */
-/** A PM turn's whole reply: every top-level assistant text, not only the `result` event's last one. */
-export const SESSION_REPLY_JQ = String.raw`jq -Rrsj '[split("\n")[] | fromjson? | select(.type == "assistant" and .parent_tool_use_id == null) | .message.content[]? | select(.type == "text") | .text] | join("\n\n")'`;
-
 export const SESSION_SAVE_SCRIPT = String.raw`id="$(jq -Rr 'fromjson? | select(.type == "result") | (.session_id // empty)' "$FORMIC_STREAM" 2>/dev/null | tail -n 1 || true)"
 if [ -z "$id" ]; then id="${"$"}{FORMIC_SESSION_ID:-}"; fi
 file="$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -n 1 || true)"
