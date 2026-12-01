@@ -25,12 +25,14 @@ function column(
   id: Parameters<typeof Column>[0]["id"],
   cards = [makeCard()],
   view: ColumnView = EMPTY_VIEW,
+  fold?: "auto" | "manual",
+  onUnfold = noop,
 ) {
   const epics = new Map(cards.filter((c) => c.kind === "epic").map((c) => [c.id, c]));
   const env = { epics, nextFor: () => null, onAdvance: noop };
   return renderInDnd(
     <CardEnvContext.Provider value={env}>
-      <Column id={id} cards={cards} extras={{}} view={view} onViewChange={noop} onOpen={noop} />
+      <Column id={id} cards={cards} extras={{}} view={view} onViewChange={noop} onOpen={noop} fold={fold} onUnfold={onUnfold} />
     </CardEnvContext.Provider>,
   );
 }
@@ -362,5 +364,24 @@ describe("column list semantics", () => {
     for (const handle of Array.from(container.querySelectorAll("[data-rfd-drag-handle-draggable-id]"))) {
       expect(handle.getAttribute("role")).not.toBe("button");
     }
+  });
+});
+
+describe("a folded rail", () => {
+  it("shows the count and name, and tapping unfolds it", async () => {
+    const onUnfold = vi.fn();
+    const { container } = column("in_review", [], EMPTY_VIEW, "auto", onUnfold);
+    const rail = screen.getByRole("button", { name: "Unfold In Review" });
+    expect(within(rail).getByText("00")).toBeInTheDocument();
+    expect(within(rail).getByText("In Review").className).toContain("vertical-rl");
+    expect(container.querySelector('[data-rfd-droppable-id="in_review"]')).not.toBeNull();
+    await userEvent.click(rail);
+    expect(onUnfold).toHaveBeenCalledOnce();
+  });
+
+  it("is not a drop target when folded by hand", () => {
+    const { container } = column("todo", [makeCard()], { ...EMPTY_VIEW, collapsed: true }, "manual");
+    expect(container.querySelector('[data-rfd-droppable-id="todo"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Unfold To Do" })).toBeInTheDocument();
   });
 });
