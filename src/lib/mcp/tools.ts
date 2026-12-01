@@ -36,7 +36,10 @@ export async function listBoards(user: UserRecord) {
 export async function listCards(user: UserRecord, input: { board: string; column?: ColumnId }) {
   const project = await visibleBoard(user, input.board);
   if (!project) return notFound("Board");
-  const cards = (await repository().boardCards(project.id))
+  const all = await repository().boardCards(project.id);
+  const keyById = new Map(all.map((c) => [c.id, c.key]));
+  const keysOf = (ids: string[]) => ids.flatMap((id) => keyById.get(id) ?? []);
+  const cards = all
     .map((c) => ({ card: c, column: columnOf(c) }))
     .filter((c) => !input.column || c.column === input.column);
   return {
@@ -49,6 +52,8 @@ export async function listCards(user: UserRecord, input: { board: string; column
       status: card.status,
       column,
       epicId: card.epicId,
+      dependsOn: keysOf(card.dependsOn),
+      waitsFor: keysOf(card.waitsFor ?? []),
     })),
   };
 }
@@ -244,9 +249,23 @@ export function updateCard(caller: Caller, input: { board: string; card: string;
     if (!card) return notFound("Card");
     const { prd, ...fields } = input.edit;
     if (card.kind === "epic") {
-      if (Object.keys(fields).length) return { ok: false as const, error: "An Epic's PRD is the only thing of it you can edit." };
-      if (!prd) return { ok: false as const, error: "Nothing to change." };
-      await applyPrd(project.id, card.id, prd, true);
+      const { title, ...rest } = fields;
+      if (Object.keys(rest).length) return { ok: false as const, error: "An Epic's title and PRD are the only things of it you can edit." };
+      if (!prd && title === undefined) return { ok: false as const, error: "Nothing to change." };
+      if (title !== undefined) {
+        // Not through applyPrd: that plans the Epic again.
+        await repository().renameEpic(card.id, title);
+        await publish(project.id, {
+          type: "card.status",
+          cardId: card.id,
+          kind: "epic",
+          status: card.status,
+          stalledIn: card.stalledIn,
+          stage: card.stage,
+          blockedReason: card.blockedReason,
+        });
+      }
+      if (prd) await applyPrd(project.id, card.id, prd, true);
       return { ok: true as const, value: { id: card.id } };
     }
     if (prd) return { ok: false as const, error: "Only an Epic has a PRD." };

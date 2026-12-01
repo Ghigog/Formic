@@ -4,8 +4,9 @@ import { containsPath, overlappingPaths } from "./scope";
  * Which Epics wait for which. Two Epics that change the same files must not
  * run at once: the later one is built on files the earlier is rewriting.
  *
- * Every wait this produces has the Epic being planned on one side, so no
- * chain of them can close into a cycle.
+ * An Epic can be planned again after older ones were ordered around it, so a
+ * wait is only given when the other Epic does not already wait for this one,
+ * directly or through a chain.
  */
 
 export interface OrderTicket {
@@ -53,13 +54,39 @@ function sharedPaths(a: readonly OrderTicket[], b: readonly OrderTicket[]): stri
   return [...paths].sort();
 }
 
+/** The number in an Epic key (EPIC-12), or null for a key without one. */
+function keyNumber(key: string): number | null {
+  const m = /(\d+)$/.exec(key);
+  return m ? Number(m[1]) : null;
+}
+
+/** Whether `from` waits for `to`, directly or through a chain of waits. */
+function waitsThrough(waits: readonly Pick<EpicWait, "epicId" | "waitsForId">[], from: string, to: string): boolean {
+  const seen = new Set<string>();
+  const stack = [from];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (id === to) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const w of waits) if (w.epicId === id) stack.push(w.waitsForId);
+  }
+  return false;
+}
+
 /**
- * The waits the new Epic brings. `others` are the board's other Epics that
- * are not merged or archived, with all their tickets; only the unmerged ones
- * count for files.
+ * The waits the planned Epic brings. `others` are the board's other Epics
+ * that are not merged or archived, with all their tickets; only the unmerged
+ * ones count for files. `existing` are the waits already on the board.
+ * A restructure goes first; otherwise the later Epic waits for the earlier.
  */
-export function orderEpics(created: OrderEpic, others: readonly OrderEpic[]): EpicWait[] {
+export function orderEpics(
+  created: OrderEpic,
+  others: readonly OrderEpic[],
+  existing: readonly Pick<EpicWait, "epicId" | "waitsForId">[] = [],
+): EpicWait[] {
   const restructure = isRestructure(created.tickets);
+  const known = [...existing];
   const waits: EpicWait[] = [];
   for (const other of others) {
     const paths = sharedPaths(
@@ -67,16 +94,21 @@ export function orderEpics(created: OrderEpic, others: readonly OrderEpic[]): Ep
       other.tickets.filter((t) => !t.merged),
     );
     if (paths.length === 0) continue;
-    // A new restructure goes first, except behind an earlier restructure.
-    const otherFirst = !restructure || isRestructure(other.tickets);
+    const otherRestructure = isRestructure(other.tickets);
+    let otherFirst: boolean;
+    if (restructure !== otherRestructure) {
+      otherFirst = otherRestructure;
+    } else {
+      const a = keyNumber(created.key);
+      const b = keyNumber(other.key);
+      otherFirst = a === null || b === null || b < a;
+    }
     const [waiter, first] = otherFirst ? [created, other] : [other, created];
-    waits.push({
-      epicId: waiter.id,
-      epicKey: waiter.key,
-      waitsForId: first.id,
-      waitsForKey: first.key,
-      paths,
-    });
+    // Already ordered the other way (a loop) or this way (nothing to add).
+    if (waitsThrough(known, first.id, waiter.id) || waitsThrough(known, waiter.id, first.id)) continue;
+    const wait = { epicId: waiter.id, epicKey: waiter.key, waitsForId: first.id, waitsForKey: first.key, paths };
+    waits.push(wait);
+    known.push(wait);
   }
   return waits;
 }

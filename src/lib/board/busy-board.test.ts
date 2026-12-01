@@ -8,6 +8,7 @@ import { settleLaunched, startRun } from "@/lib/agents/pipeline";
 import { savePreset } from "@/lib/agents/presets";
 import { createTodoItem, redraftTicket } from "@/lib/board/service";
 import { startQueued } from "@/lib/board/queue";
+import { orderNewEpic } from "@/lib/board/epic-order";
 import { resetAgents, setAgents } from "@/lib/agents/registry";
 import { MockArchitectAgent, MockProductAgent, MockShowcaseAgent } from "@/lib/agents/mock";
 import type { AgentContext, AgentOutcome, CodeChange, CoderAgent, CoderTask, ReviewTask, ReviewVerdict, ReviewerAgent } from "@/lib/agents/ports";
@@ -496,6 +497,35 @@ describe("a busy board", () => {
     // Nothing landed on the person.
     expect((await ticketsNow()).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+    coder.release();
+  });
+});
+
+describe("a busy board with two Epics on the same files", () => {
+  it("keeps the later Epic waiting when the earlier one is planned again, so the earlier one's tickets still start", async () => {
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer: new ApprovingReviewer(), showcase: new MockShowcaseAgent() });
+    const repo = repository();
+    const first = await repo.createEpic({ projectId: PROJECT, title: "First", rawRequest: "r", position: 1 });
+    const second = await repo.createEpic({ projectId: PROJECT, title: "Second", rawRequest: "r", position: 2 });
+    const base = { description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [], fileScope: ["src/lib/shared"] };
+    const [one, two] = await repo.createTickets([
+      { ...base, epicId: first.id, key: "A-1", title: "One", position: 1 },
+      { ...base, epicId: second.id, key: "B-1", title: "Two", position: 2 },
+    ]);
+    await repo.setEpicWaits(second.id, [first.id]);
+
+    // The earlier Epic is broken down again after a PRD edit.
+    await orderNewEpic(PROJECT, first.id);
+
+    const epics = await repo.boardCards(PROJECT);
+    expect(epics.find((c) => c.id === first.id)!.waitsFor ?? []).toEqual([]);
+    expect(epics.find((c) => c.id === second.id)!.waitsFor).toEqual([first.id]);
+
+    for (const t of [one!, two!]) await repo.updateTicket(t.id, { status: "queued" });
+    await startQueued(PROJECT);
+    expect((await repo.cardById(one!.id))!.status).toBe("running");
+    expect((await repo.cardById(two!.id))!.status).toBe("queued");
     coder.release();
   });
 });

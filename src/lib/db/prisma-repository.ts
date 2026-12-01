@@ -1805,6 +1805,18 @@ export class PrismaRepository implements Repository {
     });
   }
 
+  async renameEpic(epicId: string, title: string): Promise<void> {
+    await prisma().epic.update({ where: { id: epicId }, data: { title } });
+  }
+
+  async removeEpicWait(epicId: string, waitsForEpicId: string): Promise<void> {
+    await prisma().epicDependency.deleteMany({ where: { epicId, waitsForEpicId } });
+  }
+
+  async removeDependency(ticketId: string, dependsOnTicketId: string): Promise<void> {
+    await prisma().ticketDependency.deleteMany({ where: { ticketId, dependsOnTicketId } });
+  }
+
   async addDependencies(edges: Array<{ ticketId: string; dependsOnTicketId: string }>): Promise<void> {
     if (edges.length === 0) return;
     await prisma().ticketDependency.createMany({ data: edges, skipDuplicates: true });

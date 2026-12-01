@@ -1679,6 +1679,21 @@ export class MemoryRepository implements Repository {
     card.waitsFor = [...new Set([...(card.waitsFor ?? []), ...waitsForEpicIds])];
   }
 
+  async renameEpic(epicId: string, title: string): Promise<void> {
+    const card = store().cards.get(epicId);
+    if (card) card.title = title;
+  }
+
+  async removeEpicWait(epicId: string, waitsForEpicId: string): Promise<void> {
+    const card = store().cards.get(epicId);
+    if (card) card.waitsFor = (card.waitsFor ?? []).filter((w) => w !== waitsForEpicId);
+  }
+
+  async removeDependency(ticketId: string, dependsOnTicketId: string): Promise<void> {
+    const card = store().cards.get(ticketId);
+    if (card) card.dependsOn = card.dependsOn.filter((d) => d !== dependsOnTicketId);
+  }
+
   async addDependencies(edges: Array<{ ticketId: string; dependsOnTicketId: string }>): Promise<void> {
     const s = store();
     for (const edge of edges) {

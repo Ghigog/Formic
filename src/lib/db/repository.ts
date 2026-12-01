@@ -1088,6 +1088,10 @@ export interface BoardRepository {
   removeDependenciesOn(ticketId: string): Promise<void>;
   /** Makes an Epic wait for other Epics, by id. Waits it already has are kept, none twice. */
   setEpicWaits(epicId: string, waitsForEpicIds: string[]): Promise<void>;
+  /** Changes an Epic's title only; its PRD and status stay. */
+  renameEpic(epicId: string, title: string): Promise<void>;
+  removeEpicWait(epicId: string, waitsForEpicId: string): Promise<void>;
+  removeDependency(ticketId: string, dependsOnTicketId: string): Promise<void>;
   move(input: MoveInput): Promise<void>;
   /** Epics only: whether it is a holder with no card of its own. */
   setStandalone(epicId: string, standalone: boolean): Promise<void>;

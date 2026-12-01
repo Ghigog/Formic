@@ -14,6 +14,7 @@ import {
   answerCardQuestion,
   checkAction,
   openPmPullRequest,
+  removeDependency,
   rerunCi,
   updateBranchFromBase,
   type AssistantAction,
@@ -169,6 +170,12 @@ export function answerQuestion(caller: PmCaller, input: { board: string; card: s
 export function addCardDependency(caller: PmCaller, input: { board: string; card: string; dependsOn: string }) {
   return onPmBoard(caller, input.board, async (project) =>
     done(await addDependency(project.id, await keyOf(project.id, input.card), await keyOf(project.id, input.dependsOn))),
+  );
+}
+
+export function removeCardDependency(caller: PmCaller, input: { board: string; card: string; from: string }) {
+  return onPmBoard(caller, input.board, async (project) =>
+    done(await removeDependency(project.id, await keyOf(project.id, input.card), await keyOf(project.id, input.from))),
   );
 }
 
