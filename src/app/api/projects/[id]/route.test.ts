@@ -39,6 +39,14 @@ describe("GET /api/projects/[id]", () => {
     });
   });
 
+  it("counts only the history from before the project was created", async () => {
+    const p = await board();
+    const countCommits = vi.fn(async () => 5);
+    setVcs({ countCommits } as unknown as VcsClient);
+    await GET(new Request("http://localhost"), ctx(p.id));
+    expect(countCommits).toHaveBeenCalledWith(p.baseBranch, p.createdAt);
+  });
+
   it("does not count a short history as established", async () => {
     const p = await board();
     setVcs({ countCommits: async () => 99 } as unknown as VcsClient);

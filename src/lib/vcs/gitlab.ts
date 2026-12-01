@@ -288,10 +288,10 @@ export class GitLabClient implements VcsClient {
     await this.api(`/repository/branches/${encodePath(branch)}`, { method: "DELETE", allow404: true });
   }
 
-  async countCommits(branch: string): Promise<number> {
+  async countCommits(branch: string, until?: Date): Promise<number> {
     const commits = await glPages<unknown>(
       this.token,
-      `${this.base}/repository/commits?ref_name=${encodePath(branch)}`,
+      `${this.base}/repository/commits?ref_name=${encodePath(branch)}${until ? `&until=${until.toISOString()}` : ""}`,
       50,
     ).catch((e: unknown) => {
       if (e instanceof VcsError && e.status === 404) return [];
