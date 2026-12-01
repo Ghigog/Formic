@@ -43,7 +43,11 @@ test.describe("930px", () => {
     await showEmptyProgressAndReview(page, {});
     await gotoBoard(page);
     for (const name of ["In Progress", "In Review"] as const) {
-      expect((await column(page, name).boundingBox())!.width).toBe(56);
+      // The empty columns are faked by rewriting the board fetch, so the rails
+      // land a tick after paint: poll rather than catch the full-width flash.
+      await expect
+        .poll(async () => (await column(page, name).boundingBox())!.width)
+        .toBe(56);
       await expect(page.getByRole("button", { name: `Unfold ${name}` })).toBeVisible();
     }
     for (const name of ["Backlog", "To Do", "Done"] as const) {
@@ -103,11 +107,14 @@ test.describe("930px", () => {
   test("tapping a rail unfolds it and it stays unfolded", async ({ page }) => {
     await showEmptyProgressAndReview(page, {});
     await gotoBoard(page);
+    await expect(page.getByRole("button", { name: "Unfold In Progress" })).toBeVisible();
     await page.getByRole("button", { name: "Unfold In Progress" }).click();
     await expect
       .poll(async () => (await column(page, "In Progress").boundingBox())!.width)
       .toBeGreaterThanOrEqual(240);
-    expect((await column(page, "In Review").boundingBox())!.width).toBe(56);
+    await expect
+      .poll(async () => (await column(page, "In Review").boundingBox())!.width)
+      .toBe(56);
   });
 });
 
