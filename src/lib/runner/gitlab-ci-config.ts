@@ -38,6 +38,7 @@ import {
   RUNNER_ACTION,
   RUNNER_JOB_MINUTES,
   RUNNER_SETUP_PREFIX,
+  SESSION_REPLY_JQ,
   SESSION_RESTORE_SCRIPT,
   SESSION_SAVE_SCRIPT,
   USAGE_TRAILER,
@@ -228,6 +229,11 @@ ${indent(SESSION_SAVE_SCRIPT, 10)}
         CLAUDE_CODE_OAUTH_TOKEN="$SECRET_VALUE" timeout "\${MINUTES}m" claude "\${args[@]}" | tee -a "$FORMIC_STREAM"
       fi
       jq -Rrj 'fromjson? | select(.type == "result") | (.result // empty)' "$FORMIC_STREAM" > "$FORMIC_STDOUT"
+      # A PM turn keeps everything it wrote, not only after its last tool call.
+      if [ -n "\${FORMIC_SESSION_ID:-}" ]; then
+        reply="$(${SESSION_REPLY_JQ} "$FORMIC_STREAM")"
+        if [ -n "$reply" ]; then printf '%s' "$reply" > "$FORMIC_STDOUT"; fi
+      fi
       ;;
     codex)
       if [[ "$SECRET_VALUE" == \\{* ]]; then

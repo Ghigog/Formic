@@ -9,7 +9,7 @@ import {
   withRunnerInclude,
 } from "./gitlab-ci-config";
 import { GITLAB_CI_PATH, GITLAB_RUNNER_JOB, GITLAB_RUNNER_PATH } from "./gitlab-ci";
-import { RUNNER_ACTION, RUNNER_SETUP_PREFIX } from "./workflow";
+import { RUNNER_ACTION, RUNNER_SETUP_PREFIX, SESSION_REPLY_JQ } from "./workflow";
 import { runnerSetup } from "./setup";
 import { loopRunnerReady } from "./runner";
 import { repository } from "@/lib/db";
@@ -44,6 +44,14 @@ describe("the GitLab CI job", () => {
     const script = String((job().script as string[])[0]);
     expect(script).not.toMatch(/\$\[\[|\$\{\{/);
     expect(script).toContain('"$FORMIC_PROMPT"');
+  });
+});
+
+describe("the GitLab job's PM reply", () => {
+  it("takes the whole reply for a session turn, and the result text for every other run", () => {
+    const config = gitlabRunnerConfig();
+    expect(config).toContain(SESSION_REPLY_JQ);
+    expect(config).toContain(`jq -Rrj 'fromjson? | select(.type == "result") | (.result // empty)' "$FORMIC_STREAM" > "$FORMIC_STDOUT"`);
   });
 });
 

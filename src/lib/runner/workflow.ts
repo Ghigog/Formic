@@ -99,6 +99,9 @@ echo "FORMIC_MCP_CONFIG=$RUNNER_TEMP/formic-mcp.json" >> "$FORMIC_ENV_OUT"
 git config user.name > /dev/null || git config user.name "Formic PM"
 git config user.email > /dev/null || git config user.email formic-agent@users.noreply.github.com`;
 
+/** A PM turn's whole reply: every top-level assistant text, not only the `result` event's last one. */
+export const SESSION_REPLY_JQ = String.raw`jq -Rrsj '[split("\n")[] | fromjson? | select(.type == "assistant" and .parent_tool_use_id == null) | .message.content[]? | select(.type == "text") | .text] | join("\n\n")'`;
+
 /**
  * The script that hands the PM's session back when Claude Code has finished,
  * whatever happened: the session file (gzipped, base64) and the branch the
@@ -713,6 +716,11 @@ ${indent(REPORTER_SCRIPT, 10)}
               fi
               claude "\${args[@]}" | tee -a "$FORMIC_STREAM"
               jq -Rrj 'fromjson? | select(.type == "result") | (.result // empty)' "$FORMIC_STREAM" > "$FORMIC_STDOUT"
+              # A PM turn keeps everything it wrote, not only after its last tool call.
+              if [ -n "\${FORMIC_SESSION_ID:-}" ]; then
+                reply="$(${SESSION_REPLY_JQ} "$FORMIC_STREAM")"
+                if [ -n "$reply" ]; then printf '%s' "$reply" > "$FORMIC_STDOUT"; fi
+              fi
               ;;
             codex)
               if [ -z "$CODEX_CREDENTIAL" ]; then echo "No Codex sign-in. Add it to the agent in Formic."; exit 1; fi
