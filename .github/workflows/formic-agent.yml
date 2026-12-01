@@ -1,4 +1,4 @@
-# formic-runner: 6e4506d20e16
+# formic-runner: 5cb17c34061c
 # Installed by Formic. Runs a coding agent
 # on your own plan when a Formic card asks for one, and pushes its work to a
 # formic-staging/ branch for Formic to check. Formic replaces this file when
@@ -606,6 +606,11 @@ jobs:
               fi
               claude "${args[@]}" | tee -a "$FORMIC_STREAM"
               jq -Rrj 'fromjson? | select(.type == "result") | (.result // empty)' "$FORMIC_STREAM" > "$FORMIC_STDOUT"
+              # A PM turn keeps everything it wrote, not only after its last tool call.
+              if [ -n "${FORMIC_SESSION_ID:-}" ]; then
+                reply="$(jq -Rrsj '[split("\n")[] | fromjson? | select(.type == "assistant" and .parent_tool_use_id == null) | .message.content[]? | select(.type == "text") | .text] | join("\n\n")' "$FORMIC_STREAM")"
+                if [ -n "$reply" ]; then printf '%s' "$reply" > "$FORMIC_STDOUT"; fi
+              fi
               ;;
             codex)
               if [ -z "$CODEX_CREDENTIAL" ]; then echo "No Codex sign-in. Add it to the agent in Formic."; exit 1; fi

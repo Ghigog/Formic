@@ -106,6 +106,9 @@ git config user.email > /dev/null || git config user.email formic-agent@users.no
  * never the run's failure: the reply still reaches the chat, and the next
  * turn falls back to Formic's summary.
  */
+/** A PM turn's whole reply: every top-level assistant text, not only the `result` event's last one. */
+export const SESSION_REPLY_JQ = String.raw`jq -Rrsj '[split("\n")[] | fromjson? | select(.type == "assistant" and .parent_tool_use_id == null) | .message.content[]? | select(.type == "text") | .text] | join("\n\n")'`;
+
 export const SESSION_SAVE_SCRIPT = String.raw`id="$(jq -Rr 'fromjson? | select(.type == "result") | (.session_id // empty)' "$FORMIC_STREAM" 2>/dev/null | tail -n 1 || true)"
 if [ -z "$id" ]; then id="${"$"}{FORMIC_SESSION_ID:-}"; fi
 file="$(ls "$HOME"/.claude/projects/*/"$id".jsonl 2>/dev/null | head -n 1 || true)"
@@ -713,6 +716,11 @@ ${indent(REPORTER_SCRIPT, 10)}
               fi
               claude "\${args[@]}" | tee -a "$FORMIC_STREAM"
               jq -Rrj 'fromjson? | select(.type == "result") | (.result // empty)' "$FORMIC_STREAM" > "$FORMIC_STDOUT"
+              # A PM turn keeps everything it wrote, not only after its last tool call.
+              if [ -n "\${FORMIC_SESSION_ID:-}" ]; then
+                reply="$(${SESSION_REPLY_JQ} "$FORMIC_STREAM")"
+                if [ -n "$reply" ]; then printf '%s' "$reply" > "$FORMIC_STDOUT"; fi
+              fi
               ;;
             codex)
               if [ -z "$CODEX_CREDENTIAL" ]; then echo "No Codex sign-in. Add it to the agent in Formic."; exit 1; fi

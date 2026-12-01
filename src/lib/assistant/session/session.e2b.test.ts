@@ -417,6 +417,20 @@ describe("resultOf", () => {
     expect(resultOf(stream)).toEqual({ reply: "Hi", isError: false, sessionId: "s1" });
     expect(resultOf("")).toEqual({ reply: null, isError: false, sessionId: null });
   });
+
+  it("keeps every top-level assistant text, not a subagent's, and falls back to the result", () => {
+    const say = (text: string, parent: string | null = null) =>
+      JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "text", text }, { type: "tool_use" }] } });
+    const stream = [
+      say("Check 1 — in the app"),
+      say("a subagent's words", "toolu_1"),
+      say("Check 2 — on the server"),
+      '{"type":"result","result":"Check 2 — on the server","is_error":false,"session_id":"s1"}',
+    ].join("\n");
+    expect(resultOf(stream)).toEqual({ reply: "Check 1 — in the app\n\nCheck 2 — on the server", isError: false, sessionId: "s1" });
+    const bare = ['{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}', '{"type":"result","result":"Hi"}'].join("\n");
+    expect(resultOf(bare).reply).toBe("Hi");
+  });
 });
 
 describe("a sandbox turn lost to a restart", () => {

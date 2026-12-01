@@ -160,14 +160,31 @@ async function sandboxFor(input: E2bTurnInput): Promise<PmSandbox> {
   return sandbox;
 }
 
-/** The last `result` event of Claude Code's stream: its reply, whether it failed, and its session id. */
+/**
+ * A turn's reply, whether it failed and its session id. The reply joins every
+ * top-level assistant text (a `result` event holds only the last message's);
+ * it falls back to the last `result` text when the stream has none.
+ */
 export function resultOf(stream: string): { reply: string | null; isError: boolean; sessionId: string | null } {
   let found: { reply: string | null; isError: boolean; sessionId: string | null } = { reply: null, isError: false, sessionId: null };
+  const texts: string[] = [];
   for (const line of stream.split("\n")) {
     const t = line.trim();
     if (!t.startsWith("{")) continue;
     try {
-      const event = JSON.parse(t) as { type?: unknown; result?: unknown; is_error?: unknown; session_id?: unknown };
+      const event = JSON.parse(t) as {
+        type?: unknown;
+        result?: unknown;
+        is_error?: unknown;
+        session_id?: unknown;
+        parent_tool_use_id?: unknown;
+        message?: { content?: unknown };
+      };
+      if (event.type === "assistant" && event.parent_tool_use_id == null && Array.isArray(event.message?.content)) {
+        for (const block of event.message.content as { type?: unknown; text?: unknown }[]) {
+          if (block?.type === "text" && typeof block.text === "string") texts.push(block.text);
+        }
+      }
       if (event.type !== "result") continue;
       found = {
         reply: typeof event.result === "string" ? event.result : null,
@@ -178,6 +195,7 @@ export function resultOf(stream: string): { reply: string | null; isError: boole
       // Not an event.
     }
   }
+  if (texts.length > 0) found.reply = texts.join("\n\n");
   return found;
 }
 
