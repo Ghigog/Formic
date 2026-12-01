@@ -6,6 +6,10 @@ on:
   pull_request:
   # Deploy runs these checks before it ships (deploy.yml). CI never deploys.
   workflow_call:
+    inputs:
+      deploy:
+        type: boolean
+        default: false
 
 # A new push to a pull request replaces the run still going on the old one.
 # github.workflow is the caller's name under workflow_call, so Deploy's checks
@@ -44,7 +48,9 @@ jobs:
       - run: npm run typecheck
 
   # Fails on a high or critical advisory in production dependencies (reads the lockfile; no install).
+  # Skipped for Deploy: an advisory published overnight must not block an urgent fix.
   audit:
+    if: ${{ !inputs.deploy }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

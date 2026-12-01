@@ -30,10 +30,12 @@ jobs:
             exit 1
           fi
 
-  # Every CI check, on this commit, before anything ships.
+  # Every CI check but audit, on this commit, before anything ships.
   checks:
     needs: main-only
     uses: ./.github/workflows/ci.yml
+    with:
+      deploy: true
 
   # With the DEPLOY_HOST variable set it deploys to the server (deploy/server,
   # docs/aws.md, docs/google-cloud.md); without it, to Vercel. vercel.json
