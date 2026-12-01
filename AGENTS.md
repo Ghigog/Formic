@@ -6,8 +6,9 @@
   Caddy, Postgres on the same machine. Setup and guide: `docs/aws.md`.
 - Config lives in `/opt/formic/shared/.env` on the server. Use `FORMIC_URL`
   for the public address (`src/lib/origin.ts`), never `req.url`.
-- Deploys are manual from `main` (Actions → CI → Run workflow). A merge that
-  changes `.github/workflows/formic-agent.yml` deploys by itself.
+- Deploys are manual from `main`: Actions → Deploy → Run workflow
+  (`.github/workflows/deploy.yml`). Never add a push or merge trigger; the one
+  exception, a merge that changes `formic-agent.yml`, is already there.
 - No preview deploys, no function time limit, no custom domain (so no DNS
   records). Email goes over Gmail SMTP.
 - GitLab works once `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` are in the
