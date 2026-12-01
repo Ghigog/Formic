@@ -47,6 +47,7 @@ import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { CaptureColumn } from "./new-item-dialog";
 import type { ColumnAgentControls } from "./agent-select";
 import { PlaytestButton } from "@/components/playtest/playtest-button";
+import { useScrollEdges } from "./scroll-edges";
 import { ARCHIVE_DROPPABLE_ID, ArchiveDropZone } from "./archive-drop-zone";
 import { EdgeDropZones, edgeDestination, edgeTargets } from "./edge-drop-zones";
 
@@ -197,6 +198,7 @@ export function Board({
   }, [archivedWanted, onArchivedWanted]);
 
   const isMobile = useMediaQuery("(max-width: 767px)");
+  const isTablet = useMediaQuery("(min-width: 768px) and (max-width: 1279px)");
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // useMediaQuery is false until mount, so the columns stay hidden until the
   // real viewport is known; otherwise mobile flashes the desktop row first.
@@ -599,6 +601,9 @@ export function Board({
   // Done's slot, where the others have their agent. It reads its own state from PlaytestProvider.
   const playtestAction = useMemo(() => <PlaytestButton />, []);
 
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const scrollEdges = useScrollEdges(scrollerRef);
+
   const columnElements = visibleColumns.map((col) => (
     <Column
       key={col}
@@ -606,6 +611,7 @@ export function Board({
       cards={byColumn[col]}
       extras={extras}
       bare={isMobile}
+      className={isTablet ? "snap-start min-w-60 flex-1" : undefined}
       collapsed={collapsed[col]}
       view={views[col]}
       onViewChange={handlers[col].onViewChange}
@@ -628,6 +634,18 @@ export function Board({
       key={activeTab}
       data-slide={slide ?? undefined}
       className="column-slide flex min-h-0 flex-1 flex-col"
+    >
+      {columnElements}
+    </div>
+  ) : isTablet ? (
+    // One scroll parent for the whole row; it is locked during a drag.
+    <div
+      ref={scrollerRef}
+      data-testid="board-scroller"
+      className={cn(
+        "flex min-h-0 flex-1 snap-x snap-mandatory scroll-px-4 gap-3",
+        dragSnapshot !== null ? "overflow-x-hidden" : "overflow-x-auto",
+      )}
     >
       {columnElements}
     </div>
@@ -868,10 +886,26 @@ export function Board({
             "relative flex min-h-0 flex-1",
             !ready && "invisible opacity-0",
             ready && !reducedMotion && "transition-opacity duration-150",
-            isMobile ? "touch-pan-y flex-col gap-3 p-4" : "gap-4 p-6 pb-16",
+            isMobile
+              ? "touch-pan-y flex-col gap-3 p-4"
+              : isTablet
+                ? "p-4 pb-0"
+                : "gap-4 p-6 pb-16",
           )}
         >
           {dragSnapshot ?? columnContent}
+          {isTablet && scrollEdges.start && (
+            <div
+              aria-hidden
+              className="from-cream pointer-events-none absolute inset-y-0 left-4 z-10 w-8 bg-gradient-to-r to-transparent"
+            />
+          )}
+          {isTablet && scrollEdges.end && (
+            <div
+              aria-hidden
+              className="from-cream pointer-events-none absolute inset-y-0 right-4 z-10 w-8 bg-gradient-to-l to-transparent"
+            />
+          )}
           {isMobile && <EdgeDropZones dragging={dragSnapshot !== null} {...edges} />}
           <ArchiveDropZone
             dragging={dragSnapshot !== null}
