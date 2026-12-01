@@ -33,9 +33,9 @@ environment, its own database) work with this script unchanged.
 3. On staging first: merge to the branch staging deploys from (or promote
    the same commit there, depending on how staging is wired — see below).
    Confirm `/api/health` reports `ok: true` and spot-check the board.
-4. Merge to `main`. Nothing deploys on a merge: the `deploy` job runs only
-   from **Actions → CI → Run workflow** on `main`, and only once every check
-   above it has passed. Run it when you mean to ship. Vercel then builds and
+4. Merge to `main`. Nothing deploys on a merge: the Deploy workflow runs only
+   from **Actions → Deploy → Run workflow** on `main`, and only once every CI
+   check has passed. Run it when you mean to ship. Vercel then builds and
    deploys production, running `scripts/db-push.sh` (`prisma migrate deploy`)
    before `next build`. A migration that references a column or table that
    doesn't exist yet, or whose file was edited after being applied, fails the

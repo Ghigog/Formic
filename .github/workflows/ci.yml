@@ -4,15 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Deploys are manual: Actions → CI → Run workflow, with main selected.
-  # A merge to main runs the checks and ships nothing, unless it changes the
-  # agent workflow (see runner-changed below).
-  workflow_dispatch:
+  # Deploy runs these checks before it ships (deploy.yml). CI never deploys.
+  workflow_call:
 
 # A new push to a pull request replaces the run still going on the old one.
-# Pushes to main are keyed by commit, so a deploy is never cancelled.
+# github.workflow is the caller's name under workflow_call, so Deploy's checks
+# never queue behind CI's on the same commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every check below is its own job, and so its own check run on the commit:
@@ -227,110 +226,3 @@ jobs:
           name: e2e-results
           path: e2e/.results
           retention-days: 7
-
-  # Whether this push to main changed Formic's agent workflow. The server
-  # checks that file against its own copy before every agent run, so once a
-  # change to it merges, a server still on the old code opens a setup pull
-  # request that would put the old workflow back, and agents stop until a
-  # deploy. Deploying on such a merge closes that gap.
-  runner-changed:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - id: diff
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          changed=false
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              changed=true
-            elif ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- .github/workflows/formic-agent.yml; then
-              changed=true
-            fi
-          fi
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-
-  # Deploys are manual, and only from main: Actions → CI → Run workflow.
-  # The one exception: a merge that changes the agent workflow deploys itself
-  # (runner-changed above).
-  # Merging to main no longer ships anything by itself, so a paused host or a
-  # failing check on a branch cannot gate a merge. Every job above still has to
-  # pass before this one runs. vercel.json turns off Vercel's own Git deploy,
-  # so this remains the only path to production. With the DEPLOY_HOST variable
-  # set it deploys to the server instead (deploy/server, docs/google-cloud.md,
-  # docs/aws.md); without it, to Vercel.
-  deploy:
-    if: >-
-      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && needs.runner-changed.outputs.changed == 'true'))
-    needs: [lint, typecheck, test, build, runner-changed]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # One deploy at a time, in merge order; never cancel one mid-flight.
-    concurrency:
-      group: production-deploy
-      cancel-in-progress: false
-    env:
-      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Server: build here (it has too little memory to build), ship the
-      # result, and let the server migrate and switch to it. The build needs
-      # no secrets: every page renders on demand (see the build job).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: env.DEPLOY_HOST != ''
-        with:
-          node-version: 22
-          cache: npm
-      - name: Build for the server
-        if: env.DEPLOY_HOST != ''
-        run: |
-          npm ci
-          npm run build
-          tar --exclude=./.git --exclude=./.next/cache -czf "$RUNNER_TEMP/release.tgz" .
-      - name: Deploy to the server
-        if: env.DEPLOY_HOST != ''
-        run: |
-          if [ -z "$DEPLOY_SSH_KEY" ]; then
-            echo "::error::DEPLOY_SSH_KEY secret is not set, so main can't deploy."
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          ssh_() { ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 "formic@$DEPLOY_HOST" "$@"; }
-          ssh_ "cat > /opt/formic/releases/$GITHUB_SHA.tgz" < "$RUNNER_TEMP/release.tgz"
-          ssh_ "cat > /opt/formic/deploy.sh" < deploy/server/deploy.sh
-          ssh_ "bash /opt/formic/deploy.sh $GITHUB_SHA"
-
-      - name: Check the Vercel secrets are set
-        if: env.DEPLOY_HOST == ''
-        run: |
-          for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
-            if [ -z "${!v}" ]; then
-              echo "::error::$v secret is not set, so main can't deploy."
-              exit 1
-            fi
-          done
-      # Builds on Vercel with the project's own env vars, as the Git
-      # integration did, and carries this commit's SHA for /api/health.
-      # Pinned, and its download cached, so a deploy does not fetch the CLI
-      # (or pick up a new release) every time. Dependabot does not track this.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: env.DEPLOY_HOST == ''
-        with:
-          path: ~/.npm
-          key: vercel-cli-${{ runner.os }}-61.1.0
-      - if: env.DEPLOY_HOST == ''
-        run: npx --yes vercel@61.1.0 deploy --prod --yes --token "$VERCEL_TOKEN"

@@ -148,7 +148,7 @@ From here the server is the same as on Google Cloud. Follow these sections of
   the `https://` address, and the `DEPLOY_SSH_KEY` secret to the key
   `setup.sh` printed. Point the GitHub App's callback, setup and webhook URLs
   at the new address.
-- **6. Deploy.** **Actions > CI > Run workflow** on `main`.
+- **6. Deploy.** **Actions > Deploy > Run workflow** on `main`.
 
 Then open `https://<your-address>/api/health` and check it reports the commit
 you deployed.

@@ -260,7 +260,7 @@ export type RunnerState =
 
 /** What a card or the setup dialog says when serverBehind holds. */
 export const SERVER_BEHIND_REASON =
-  "This repository has a newer Formic agent workflow than the Formic server running it. Deploy Formic from main (Actions → CI → Run workflow), then try again.";
+  "This repository has a newer Formic agent workflow than the Formic server running it. Deploy Formic from main (Actions → Deploy → Run workflow), then try again.";
 
 /**
  * Whether the base branch changed the workflow after the commit this server
