@@ -54,12 +54,12 @@ server.
 
 Deploys are manual. Merging to `main` runs the checks and ships nothing.
 
-1. On GitHub, open **Actions → CI → Run workflow**, pick `main`, and run it.
-2. The `deploy` job runs once lint, typecheck, test and build pass. It builds
+1. On GitHub, open **Actions → Deploy → Run workflow**, pick `main`, and run it.
+2. It runs every CI check but `audit` first, then the `deploy` job. That job builds
    on the CI runner, ships the build to the server over SSH (the
    `DEPLOY_HOST` variable), and the server applies migrations and switches
    to it.
-3. Watch it under **Actions → CI**. The newest run sits at the top.
+3. Watch it under **Actions → Deploy**. The newest run sits at the top.
 4. The `Production smoke test` workflow then checks `/api/health` and `/`.
 
 Rollback and restore: [`docs/runbook.md`](docs/runbook.md).
