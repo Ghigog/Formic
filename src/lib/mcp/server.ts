@@ -24,6 +24,7 @@ import {
 } from "./tools";
 import {
   addCardDependency,
+  removeCardDependency,
   addFollowUp,
   answerQuestion,
   cardStatus,
@@ -68,6 +69,7 @@ export const PM_TOOLS = [
   "open_pull_request",
   "answer_card_question",
   "add_dependency",
+  "remove_dependency",
   "close_card",
   "merge_pull_request",
   "add_follow_up",
@@ -305,10 +307,18 @@ function registerPmTools(server: McpServer, pm: PmCaller): void {
   server.registerTool(
     "add_dependency",
     {
-      description: "Makes a ticket wait for another ticket on the board to merge first. Only for a ticket that needs the other's change; never because they share files, which Formic already runs one at a time.",
-      inputSchema: { ...cardInput, dependsOn: z.string().describe("The key of the ticket it waits for.") },
+      description: "Makes a ticket wait for another ticket on the board to merge first, or an Epic wait for an earlier Epic (two Epic keys). Only for work that needs the other's change; never because they share files, which Formic already runs one at a time. Refused when it would make a loop.",
+      inputSchema: { ...cardInput, dependsOn: z.string().describe("The key of the ticket or Epic it waits for.") },
     },
     async (input) => reply(await addCardDependency(pm, input)),
+  );
+  server.registerTool(
+    "remove_dependency",
+    {
+      description: "Removes a wrong wait: a ticket's dependency on another ticket, or an Epic's wait for another Epic.",
+      inputSchema: { ...cardInput, from: z.string().describe("The key of the ticket or Epic it no longer waits for.") },
+    },
+    async (input) => reply(await removeCardDependency(pm, input)),
   );
   server.registerTool(
     "close_card",

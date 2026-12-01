@@ -35,6 +35,7 @@ export async function orderNewEpic(projectId: string, epicId: string): Promise<v
   const waits = orderEpics(
     toOrderEpic(created, cards),
     others.map((o) => toOrderEpic(o, cards)),
+    cards.flatMap((c) => (c.waitsFor ?? []).map((waitsForId) => ({ epicId: c.id, waitsForId }))),
   );
   for (const wait of waits) {
     const already = cards.find((c) => c.id === wait.epicId)?.waitsFor?.includes(wait.waitsForId);
