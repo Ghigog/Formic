@@ -1,5 +1,5 @@
-import { expect, test } from "./fixtures";
-import { cardIds, column, dragCardTo, dropzone, gotoBoard, moveViaApi } from "./board";
+import { expect, test, type Page } from "./fixtures";
+import { card, cardIds, column, columnOf, dropzone, gotoBoard } from "./board";
 
 /** The board on an upright tablet (768–1279px): readable columns in a snapping row. */
 
@@ -8,15 +8,47 @@ const widths = (page: import("@playwright/test").Page) =>
     .locator('section[data-tour="column"]')
     .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
 
+/*
+ * The demo board holds cards in In Progress and In Review, and a user cannot
+ * move an In Review card back, so the store stays as it is: the page is shown
+ * a copy of the board in which those two columns are empty. `landed` is a
+ * card the server is said to have accepted into In Progress.
+ */
+async function showEmptyProgressAndReview(page: Page, landed: { id?: string }) {
+  const away = /(status\\*":\\*")(queued|running|review)/g;
+  await page.route(
+    (url) => url.pathname === "/",
+    async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: (await res.text()).replace(away, "$1ready") });
+    },
+  );
+  await page.route("**/api/board", async (route) => {
+    const res = await route.fetch();
+    const board = (await res.json()) as { cards: Array<{ id: string; status: string }> };
+    for (const c of board.cards) {
+      if (["queued", "running", "review"].includes(c.status)) c.status = "ready";
+      if (c.id === landed.id) c.status = "running";
+    }
+    await route.fulfill({ response: res, json: board });
+  });
+}
+
 test.describe("930px", () => {
   test.use({ viewport: { width: 930, height: 1240 } });
 
-  test("columns are readable and headers stay on one line", async ({
+  test("empty columns are 56px rails, the rest are readable, headers stay on one line", async ({
     page,
   }) => {
+    await showEmptyProgressAndReview(page, {});
     await gotoBoard(page);
-    // Empty columns are rails (below); the rest are readable.
-    for (const w of await widths(page)) expect(w === 56 || w >= 240).toBe(true);
+    for (const name of ["In Progress", "In Review"] as const) {
+      expect((await column(page, name).boundingBox())!.width).toBe(56);
+      await expect(page.getByRole("button", { name: `Unfold ${name}` })).toBeVisible();
+    }
+    for (const name of ["Backlog", "To Do", "Done"] as const) {
+      expect((await column(page, name).boundingBox())!.width).toBeGreaterThan(240);
+    }
     const heads = page.locator('[data-tour="column-head"] h2');
     for (const h of await heads.all()) {
       const lines = await h.evaluate(
@@ -28,35 +60,54 @@ test.describe("930px", () => {
     }
   });
 
-  test("empty columns fold to rails, and a drag onto one lands", async ({
+  test("a rail widens to a full well at lift, and the dropped card stays unfolded", async ({
     page,
   }) => {
+    const landed: { id?: string } = {};
+    await showEmptyProgressAndReview(page, landed);
+    // Nothing reaches the store: the move is answered here.
+    const posts: Array<Record<string, unknown>> = [];
+    await page.route("**/api/transitions", async (route) => {
+      posts.push(route.request().postDataJSON());
+      landed.id = posts[0]!.cardId as string;
+      await route.fulfill({ json: { ok: true, status: "in_progress", runId: null } });
+    });
     await gotoBoard(page);
-    for (const name of ["In Progress", "In Review"] as const) {
-      const box = await column(page, name).boundingBox();
-      expect(box?.width).toBe(56);
-      await expect(page.getByRole("button", { name: `Unfold ${name}` })).toBeVisible();
-    }
-    for (const name of ["Backlog", "To Do", "Done"] as const) {
-      expect((await column(page, name).boundingBox())!.width).toBeGreaterThan(240);
-    }
+    const [first] = await cardIds(page, "To Do");
+    const from = (await card(page, first!).boundingBox())!;
+    const rail = column(page, "In Progress");
+    expect((await rail.boundingBox())!.width).toBe(56);
 
-    const [first] = await cardIds(page, "Backlog");
-    try {
-      await dragCardTo(page, first!, "In Review");
-      expect((await column(page, "In Review").boundingBox())!.width).toBeGreaterThan(240);
-      await expect(dropzone(page, "In Review").locator(`[data-rfd-draggable-id="${first}"]`)).toBeVisible();
-    } finally {
-      await moveViaApi(page, first!, ["In Review", "Backlog"]);
+    const startX = from.x + from.width / 2;
+    const startY = from.y + Math.min(20, from.height / 2);
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 10, startY + 10);
+    await expect(page.locator("main[data-dragging]")).toHaveCount(1);
+    await expect.poll(async () => (await rail.boundingBox())!.width).toBeGreaterThanOrEqual(240);
+    const well = (await dropzone(page, "In Progress").boundingBox())!;
+    const endX = well.x + well.width / 2;
+    const endY = well.y + 40;
+    for (let i = 1; i <= 15; i++) {
+      await page.mouse.move(startX + ((endX - startX) * i) / 15, startY + ((endY - startY) * i) / 15);
     }
+    await page.mouse.up();
+
+    await expect.poll(() => columnOf(page, first!)).toBe("In Progress");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ cardId: first, from: "todo", to: "in_progress" });
+    await expect(page.locator("main[data-dragging]")).toHaveCount(0);
+    expect((await rail.boundingBox())!.width).toBeGreaterThanOrEqual(240);
   });
 
-  test("tapping a rail unfolds it", async ({ page }) => {
+  test("tapping a rail unfolds it and it stays unfolded", async ({ page }) => {
+    await showEmptyProgressAndReview(page, {});
     await gotoBoard(page);
     await page.getByRole("button", { name: "Unfold In Progress" }).click();
     await expect
       .poll(async () => (await column(page, "In Progress").boundingBox())!.width)
-      .toBeGreaterThan(240);
+      .toBeGreaterThanOrEqual(240);
+    expect((await column(page, "In Review").boundingBox())!.width).toBe(56);
   });
 });
 
