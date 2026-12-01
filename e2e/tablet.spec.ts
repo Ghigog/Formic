@@ -16,17 +16,24 @@ const widths = (page: import("@playwright/test").Page) =>
  */
 async function showEmptyProgressAndReview(page: Page, landed: { id?: string }) {
   const away = /(status\\*":\\*")(queued|running|review)/g;
+  // Earlier specs may leave blocked cards parked in those columns.
+  const parked = /((?:stalledIn|misplacedIn)\\*":)\\*"(?:in_progress|in_review)\\*"/g;
   await page.route(
     (url) => url.pathname === "/",
     async (route) => {
       const res = await route.fetch();
-      await route.fulfill({ response: res, body: (await res.text()).replace(away, "$1ready") });
+      await route.fulfill({ response: res, body: (await res.text()).replace(away, "$1ready").replace(parked, "$1null") });
     },
   );
   await page.route("**/api/board", async (route) => {
     const res = await route.fetch();
-    const board = (await res.json()) as { cards: Array<{ id: string; status: string }> };
+    const board = (await res.json()) as {
+      cards: Array<{ id: string; status: string; stalledIn?: string | null; misplacedIn?: string | null }>;
+    };
     for (const c of board.cards) {
+      for (const k of ["stalledIn", "misplacedIn"] as const) {
+        if (c[k] === "in_progress" || c[k] === "in_review") c[k] = null;
+      }
       if (["queued", "running", "review"].includes(c.status)) c.status = "ready";
       if (c.id === landed.id) c.status = "running";
     }
@@ -123,7 +130,8 @@ test.describe("800px", () => {
 
   test("scrolls sideways and snaps", async ({ page }) => {
     await gotoBoard(page);
-    for (const w of await widths(page)) expect(w).toBeGreaterThanOrEqual(240);
+    // A column other specs left empty folds to a rail; every other one is readable.
+    for (const w of (await widths(page)).filter((w) => w !== 56)) expect(w).toBeGreaterThanOrEqual(240);
     const scroller = page.getByTestId("board-scroller");
     expect(
       await scroller.evaluate((e) => getComputedStyle(e).scrollSnapType),
