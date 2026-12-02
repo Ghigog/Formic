@@ -144,7 +144,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
     createdAt: daysAgo(2),
     updatedAt: daysAgo(0.5),
     kind: "epic",
-    key: "EPIC-05",
+    key: "EPIC-6",
     title: "Weekly digest email",
     status: "blocked",
     stalledIn: "todo",

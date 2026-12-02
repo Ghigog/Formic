@@ -67,11 +67,30 @@ export async function seedDemoBoard(prisma: PrismaClient): Promise<void> {
   }
 
   const tickets = FIXTURE_CARDS.filter((c) => c.kind === "ticket");
+  let holders = 0;
   for (const c of tickets) {
     const detail = FIXTURE_TICKET_DETAILS[c.id];
+    // A ticket with no Epic is a standalone one: a database ticket needs an
+    // Epic, so it gets a holder that is never its own card, as To Do requests do.
+    const epicId = c.epicId
+      ? ids.get(c.epicId)!
+      : (
+          await prisma.epic.create({
+            data: {
+              projectId: project.id,
+              number: lastEpicNumber + ++holders,
+              title: c.title,
+              rawRequest: c.title,
+              standalone: true,
+              position: c.position,
+              createdAt: date(c.createdAt),
+            },
+          })
+        ).id;
     const ticket = await prisma.ticket.create({
       data: {
-        epicId: ids.get(c.epicId!)!,
+        epicId,
+        detached: !c.epicId,
         key: c.key,
         title: c.title,
         description: detail?.description ?? "",
@@ -94,6 +113,12 @@ export async function seedDemoBoard(prisma: PrismaClient): Promise<void> {
       },
     });
     ids.set(c.id, ticket.id);
+  }
+  if (holders > 0) {
+    await prisma.project.update({
+      where: { id: project.id },
+      data: { lastEpicNumber: lastEpicNumber + holders },
+    });
   }
 
   // Dependencies after every ticket exists, so order in the fixture is free.
