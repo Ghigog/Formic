@@ -1729,9 +1729,9 @@ export async function collectCliRuns(projectId: string, options: { now?: boolean
 
   const project = await projectFor(projectId);
   const creds = await credentialsForProject(project);
-  const runs = await vcs(project.repoFullName, creds.repoToken)
-    .recentRuns(RUNNER_WORKFLOW_FILE)
-    .catch(() => []);
+  // A failed lookup reaches the caller's log: swallowed, a late webhook
+  // left cards waiting an hour with no trace of why.
+  const runs = await vcs(project.repoFullName, creds.repoToken).recentRuns(RUNNER_WORKFLOW_FILE);
   for (const run of runs) {
     const parsed = parseRunTitle(run.title);
     if (!parsed || !waiting.has(parsed.job) || run.status !== "completed") continue;
