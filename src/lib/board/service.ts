@@ -9,6 +9,7 @@ import {
   canUserMove,
   columnFor,
   columnOf,
+  DRAFTING_REASON,
   hasActiveRun,
   isStalled,
   statusForUserDrop,
@@ -99,9 +100,6 @@ async function whatIsWrong(
     return `${verdict.reason} ${where} ${back}`;
   }
 
-  const limited = await columnLimit(projectId, to);
-  if (limited) return `${limited} ${back}`;
-
   if (to === "in_progress" && card.needsHuman) {
     return `${card.key} is for you, not an agent: ${card.needsHuman} When it is done, say so in its chat and it closes. ${back}`;
   }
@@ -117,6 +115,8 @@ async function whatIsWrong(
   return null;
 }
 
+const PULLED_BACK_REASON = "Pulled back to edit. The Queen waits until it goes back to In Progress.";
+
 export async function applyTransition(
   projectId: string,
   t: CardTransition,
@@ -129,6 +129,8 @@ export async function applyTransition(
     return { ok: false, reason: "That card no longer exists.", revertTo: t.from };
   }
 
+  // The repository may hand back the card it then moves, so read this now.
+  const wasStalled = isStalled(card.status);
   const shown = columnOf(card);
   // Where it really is: a misplaced card's status never changed.
   const home = columnFor(card.status, card.stalledIn);
@@ -242,6 +244,35 @@ export async function applyTransition(
     return { ok: false, reason: said, revertTo: shown };
   }
 
+  // A person pulling a blocked or failed ticket back to To Do is editing it,
+  // not resolving the block: it stays stalled (so its Epic's Queen stays
+  // paused) and nothing starts until it is sent forward again.
+  if (card.kind === "ticket" && t.actor === "user" && t.to === "todo" && isStalled(card.status)) {
+    const position = await placeAmong(projectId, "todo", card, t.position);
+    await repo.move({
+      cardId: card.id,
+      kind: "ticket",
+      status: card.status,
+      stalledIn: "todo",
+      position,
+      detached,
+      misplaced: null,
+    });
+    await repo.rebalanceColumn(projectId, "todo");
+    await repo.updateTicket(card.id, { blockedReason: PULLED_BACK_REASON });
+    await publish(projectId, {
+      type: "card.status",
+      cardId: card.id,
+      kind: "ticket",
+      status: card.status,
+      stalledIn: "todo",
+      stage: card.stage,
+      blockedReason: PULLED_BACK_REASON,
+    });
+    await separateIfDroppedAlone();
+    return { ok: true, status: card.status, runId: null };
+  }
+
   // Somewhere it cannot work: it lands there anyway, as the person asked,
   // keeping its real status and saying what is wrong until it moves again.
   const problem = await whatIsWrong(projectId, card, cards, home, t.to);
@@ -275,6 +306,43 @@ export async function applyTransition(
       blockedReason: card.blockedReason,
     });
     return { ok: true, status: card.status, runId: null, problem };
+  }
+
+  // The column's agent is out of usage: that is not the person's mistake, so
+  // the card waits there on the gray usage-limit clock, as a request in To Do
+  // does (createTodoItem). The bell restarts it when the limit resets.
+  const limited = await columnLimit(projectId, t.to);
+  if (limited) {
+    if (t.actor === "user") await startedBy(card.id);
+    const position = await placeAmong(projectId, t.to, card, t.position);
+    await repo.move({
+      cardId: card.id,
+      kind: card.kind,
+      status: "blocked",
+      stalledIn: t.to,
+      position,
+      detached,
+      misplaced: null,
+    });
+    await repo.rebalanceColumn(projectId, t.to);
+    if (card.kind === "ticket") await repo.updateTicket(card.id, { blockedReason: limited });
+    else await repo.stallEpic(card.id, { status: "blocked", stalledIn: t.to, stage: card.stage, reason: limited });
+    await publish(projectId, {
+      type: "card.status",
+      cardId: card.id,
+      kind: card.kind,
+      status: "blocked",
+      stalledIn: t.to,
+      stage: card.stage,
+      blockedReason: limited,
+    });
+    await separateIfDroppedAlone();
+    if (card.kind === "epic" && t.to === "backlog") await parkTickets(projectId, card.id);
+    if (card.kind === "epic" && t.to === "todo") {
+      const parked = await parkedTickets(card.id);
+      if (parked.length > 0) await unparkTickets(projectId, parked, cards);
+    }
+    return { ok: true, status: "blocked", runId: null };
   }
 
   // An Epic is broken down from its PRD. With none yet it waits in To Do for
@@ -415,6 +483,11 @@ export async function applyTransition(
       const pull = await vcs(project.repoFullName, creds.repoToken).pullRequest(prNumber);
       await boardPorts().review.reviewPullRequest(projectId, prNumber, pull.headSha);
     }, `review for ${card.key}`);
+  }
+
+  // Sent forward after being pulled back, it no longer holds its Epic's Queen.
+  if (card.kind === "ticket" && t.actor === "user" && t.to === "in_progress" && wasStalled) {
+    await advanceQueens(projectId);
   }
 
   return { ok: true, status, runId: null };
@@ -722,6 +795,31 @@ export interface CreateTodoItemInput {
   sourceIssueNumber?: number;
 }
 
+const PLACEHOLDER_TITLE_MAX = 80;
+
+/**
+ * A short, clean title from the start of a raw request, shown while the real
+ * one is drafted: the first non-empty line without a `#` heading marker or a
+ * `Title:` label, up to the first period. Over 80 characters it is cut at a
+ * word boundary and ends in "…" (a single over-long word is hard-cut).
+ */
+export function placeholderTitle(request: string, fallback: string): string {
+  const firstLine = request.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const stripped = firstLine
+    .replace(/^#+\s*/, "")
+    .replace(/^title\s*:\s*/i, "");
+  const sentence = (stripped.split(".")[0] ?? "").trim();
+  if (!sentence) return fallback;
+  if (sentence.length <= PLACEHOLDER_TITLE_MAX) return sentence;
+
+  const room = PLACEHOLDER_TITLE_MAX - 1;
+  // A space at index `room` means the first `room` characters end on a word.
+  const cut = sentence.lastIndexOf(" ", room);
+  const head = cut > 0 ? sentence.slice(0, cut) : sentence.slice(0, room);
+  const clean = head.replace(/[\s\p{P}]+$/u, "");
+  return `${clean || head}…`;
+}
+
 /**
  * A raw request with no PRD and no breakdown needed: one ticket, drafted by
  * the Architect Agent straight from the text. The Epic it sits under is a
@@ -735,7 +833,7 @@ export async function createTodoItem(
 ): Promise<BoardCard> {
   const repo = repository();
   const trimmed = rawRequest.trim();
-  const title = trimmed.split(/[.\n]/)[0]?.slice(0, 80) || "New ticket";
+  const title = placeholderTitle(trimmed, "New ticket");
 
   const epic = await repo.createEpic({
     projectId,
@@ -785,7 +883,7 @@ export async function createTodoItem(
   // Out of usage: the card waits on the gray usage-limit clock with everything
   // the person wrote, and the idle sweep drafts it once the agent is back.
   const limited = await columnLimit(projectId, "todo");
-  await repo.updateTicket(ticket.id, { blockedReason: limited ?? "Drafting the ticket…" });
+  await repo.updateTicket(ticket.id, { blockedReason: limited ?? DRAFTING_REASON });
 
   if (input.requestId) await repo.claimAttachments(input.requestId, { ticketId: ticket.id });
 
@@ -833,7 +931,7 @@ export async function redraftTicket(projectId: string, ticketId: string): Promis
   if (!epic) return false;
 
   const limited = await columnLimit(projectId, "todo");
-  const blockedReason = limited ?? "Drafting the ticket…";
+  const blockedReason = limited ?? DRAFTING_REASON;
   await repo.updateTicket(ticketId, { status: "blocked", stalledIn: "todo", blockedReason });
   await publish(projectId, {
     type: "card.status",
@@ -858,7 +956,7 @@ export async function redraftTicket(projectId: string, ticketId: string): Promis
  * An API agent finishes well inside a function's lifetime; a CLI agent has
  * a runner job, and is waited on for as long as that runs.
  */
-const QUIET_MS = 15 * 60_000;
+export const QUIET_MS = 15 * 60_000;
 /** The runner workflow's own timeout, and a little over. */
 const RUNNER_QUIET_MS = 65 * 60_000;
 

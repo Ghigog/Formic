@@ -15,7 +15,7 @@ import {
   type AgentRole,
   type BoardCard,
 } from "@/lib/domain/entities";
-import { COLUMN_LABELS, cardProblem, type ColumnId } from "@/lib/domain/status";
+import { COLUMN_LABELS, cardProblem, isDrafting, type ColumnId } from "@/lib/domain/status";
 import { bugSeverityOf, isBug } from "@/lib/colony/game";
 import { spRadius, spVerts } from "@/components/colony/fx";
 import { useColony } from "@/components/colony/colony";
@@ -24,6 +24,7 @@ import { classifyNotice, type Notice } from "@/lib/domain/notice";
 import type { ScopeClash } from "@/lib/domain/dag";
 import { isQuestion } from "@/lib/domain/question";
 import { openWaits } from "@/lib/domain/stack";
+import { compact } from "@/components/ui/compact-number";
 import { formatDuration } from "./format-duration";
 import { LinkifiedText } from "./linkified-text";
 import { TypeTag } from "./type-tag";
@@ -632,16 +633,38 @@ function EnteredAt({ card, column }: { card: BoardCard; column: ColumnId }) {
     <time
       dateTime={card.enteredAt}
       title={at.toLocaleString("en-US", { dateStyle: "full", timeStyle: "long" })}
-      className="text-muted font-mono text-[10px] whitespace-nowrap"
+      className="text-muted font-mono text-[10px]"
     >
-      {column === "done" ? `Done ${short}` : short}
+      {/* Wraps between the parts, never inside one. */}
+      {column === "done" && <span className="whitespace-nowrap">Done </span>}
+      {short.split(/(?<=,) /).map((part, i) => (
+        <span key={i} className="whitespace-nowrap">
+          {i > 0 && " "}
+          {part}
+        </span>
+      ))}
       {column !== "done" &&
         (card.workingSince ? (
-          <> <WorkTimer since={card.workingSince} /></>
+          <> <span className="whitespace-nowrap"><WorkTimer since={card.workingSince} /></span></>
         ) : (
-          inColumn != null && <span> {formatDuration(Math.max(0, inColumn))}</span>
+          inColumn != null && <> <span className="whitespace-nowrap">{formatDuration(Math.max(0, inColumn))}</span></>
         ))}
     </time>
+  );
+}
+
+/** Tokens this card has used in its current column; nothing until some are. */
+function ColumnTokens({ card, className }: { card: BoardCard; className?: string }) {
+  const t = card.columnTokens;
+  const total = t ? t.tokensIn + t.tokensOut : 0;
+  if (!t || total <= 0) return null;
+  return (
+    <span
+      title={t.unreported ? "Some work here reported no tokens" : undefined}
+      className={cn("text-muted ml-2 font-mono text-[10px] whitespace-nowrap tabular-nums", className)}
+    >
+      {compact(total)} tokens
+    </span>
   );
 }
 
@@ -651,11 +674,13 @@ function CardFooter({ card, column }: { card: BoardCard; column: ColumnId }) {
   const mobile = !!env?.mobile;
   const hasReturn = mobile && !!env?.returnFor?.(card, column);
   const hasAdvance = mobile && !!env?.nextFor(card, column);
-  if (!card.enteredAt && !card.workingSince && !hasReturn && !hasAdvance) return null;
+  const hasTokens = !!card.columnTokens && card.columnTokens.tokensIn + card.columnTokens.tokensOut > 0;
+  if (!card.enteredAt && !card.workingSince && !hasReturn && !hasAdvance && !hasTokens) return null;
   return (
     <div className={cn("flex items-center justify-between", (hasReturn || hasAdvance) && "-mt-1")}>
       {hasReturn && <ReturnButton card={card} column={column} />}
       <EnteredAt card={card} column={column} />
+      <ColumnTokens card={card} />
       <div className="flex-grow" />
       {hasAdvance && <AdvanceButton card={card} column={column} place="footer" />}
     </div>
@@ -746,6 +771,7 @@ function BacklogEpic({
       {extras.stageLabel && (
         <span className="text-muted font-mono text-[10px]">{extras.stageLabel}</span>
       )}
+      <ColumnTokens card={card} className="ml-0" />
     </CardShell>
   );
 }
@@ -1018,7 +1044,13 @@ function PlainTicket({
       <TicketHead card={card} column={column} />
       <Title muted={held}>{card.title}</Title>
       <EpicLine card={card} />
-      {notice ? (
+      {isDrafting(card) ? (
+        <span data-testid="card-drafting">
+          <StatusChip tone="clay" pulsing>
+            Drafting…
+          </StatusChip>
+        </span>
+      ) : notice ? (
         <span
           data-testid="card-notice"
           data-severity={notice.severity}
@@ -1203,11 +1235,11 @@ function ChildRow({ card, column }: { card: BoardCard; column: ColumnId }) {
     <div
       data-tid={card.id}
       className={cn(
-        "border-line relative isolate flex h-[120px] flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]",
+        "border-line relative isolate flex h-[120px] min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]",
         blocked || failed ? "bg-nested-muted" : "bg-card",
       )}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span
           aria-hidden
           className={cn(
@@ -1255,9 +1287,9 @@ function MergedRow({ card, extras }: { card: BoardCard; extras: CardExtras }) {
   return (
     <div
       data-tid={card.id}
-      className="bg-nested border-line flex flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]"
+      className="bg-nested border-line flex min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 leading-[normal]"
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span aria-hidden className="bg-jade size-[5px] shrink-0 rounded-full" />
         <CardTypeTag card={card} />
         <CardQueenMark card={card} />
@@ -1266,7 +1298,14 @@ function MergedRow({ card, extras }: { card: BoardCard; extras: CardExtras }) {
           {card.title}
         </h4>
       </div>
-      <span className="text-muted font-mono text-[10px]">{trail}</span>
+      <span className="text-muted font-mono text-[10px]">
+        {trail.split(" · ").map((part, i) => (
+          <span key={part} className="whitespace-nowrap">
+            {i > 0 && " · "}
+            {part}
+          </span>
+        ))}
+      </span>
     </div>
   );
 }
@@ -1408,6 +1447,8 @@ export const EpicGroup = memo(function EpicGroup({
 
             {!done && <WaitsForLine epic={epic} />}
 
+            <ColumnTokens card={epic} className="ml-0 self-start" />
+
             {done && onShowcase && (
               <button
                 type="button"
@@ -1439,7 +1480,7 @@ export const EpicGroup = memo(function EpicGroup({
           className={cn(
             // A long list scrolls inside the group, so one big Epic does not
             // push everything else in the column out of reach.
-            "group scroll-area relative max-h-[min(420px,55dvh)]",
+            "group scroll-area relative max-h-[min(420px,55dvh)] overflow-x-hidden",
             done ? "bg-card p-3" : "bg-nested py-3 pr-3 pl-8",
           )}
         >
@@ -1450,7 +1491,7 @@ export const EpicGroup = memo(function EpicGroup({
               )}
             />
           )}
-          <div className="flex flex-col [&>div:not(:last-child)]:mb-2">
+          <div className="flex min-w-0 flex-col [&>div:not(:last-child)]:mb-2">
             {tickets.map((child, i) => (
               <Draggable
                 key={child.id}

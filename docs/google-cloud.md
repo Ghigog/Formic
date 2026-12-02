@@ -100,7 +100,7 @@ so changes take effect with `sudo systemctl restart formic`.
 | variable | `PRODUCTION_URL` | `https://<domain>` (for the smoke test) |
 | secret | `DEPLOY_SSH_KEY` | The private key `setup.sh` printed, BEGIN/END lines included |
 
-With `DEPLOY_HOST` set, CI's `deploy` job goes to the server instead of Vercel.
+With `DEPLOY_HOST` set, the Deploy workflow goes to the server instead of Vercel.
 With it empty, nothing about the job changes — that is what makes merging this
 safe before the server exists.
 
@@ -110,8 +110,8 @@ change the **callback URL**, **setup URL** and **webhook URL** to the new
 
 ## 6. Deploy
 
-Deploys are manual, the same as the Vercel path: **Actions → CI → Run
-workflow** on `main`, once lint, typecheck, test and build pass. The `deploy`
+Deploys are manual, the same as the Vercel path: **Actions → Deploy →
+Run workflow** on `main`, once every CI check passes. The `deploy`
 job builds on the runner, uploads the release to
 `/opt/formic/releases/<sha>.tgz`, copies `deploy/server/deploy.sh` up, and runs
 it as the `formic` user. `deploy.sh` unpacks the release, runs the migrations

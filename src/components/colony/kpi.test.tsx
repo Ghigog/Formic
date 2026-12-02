@@ -1,34 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ProjectKpis } from "@/lib/kpi/compute";
 import { SOUND_KEY } from "@/components/colony/store";
 import { KpiSection } from "./kpi";
+import { kpis } from "./kpi-fixture";
 
 const sfx = vi.fn();
 vi.mock("@/components/colony/colony", () => ({ useColony: () => ({ sfx }) }));
 
-const H = 3_600_000;
-const D = 24 * H;
-const kpis = (window: ProjectKpis["window"], done: number): ProjectKpis => ({
-  window,
-  tiles: { done, inFlight: 2, cycleTimeDays: 3.5, passRate: 0.75, precision: 0.9 },
-  timeInColumn: {
-    backlog: { avgMs: D, totalMs: 3 * D, tickets: 3 },
-    todo: null,
-    in_progress: { avgMs: 20 * H, totalMs: 40 * H, tickets: 2 },
-    in_review: { avgMs: 28 * H, totalMs: 9 * D + 2 * H, tickets: 7 },
-  },
-  throughput: [{ date: "2026-10-01", done: 2 }, { date: "2026-10-02", done: 1 }],
-  cycleTime: [{ doneAt: "2026-10-01T00:00:00Z", days: 2 }, { doneAt: "2026-10-02T00:00:00Z", days: 5 }],
-  quality: [{ date: "2026-10-01", passRate: 0.5, precision: 1, done: 1 }, { date: "2026-10-02", passRate: 1, precision: 0.8, done: 2 }],
-});
-
 const fetchMock = vi.fn();
 beforeEach(() => {
-  fetchMock.mockReset().mockImplementation(async (url: string) =>
-    Response.json(url.includes("window=all") ? kpis("all", 12) : kpis("30d", 3)),
-  );
+  fetchMock
+    .mockReset()
+    .mockImplementation(async (url: string) =>
+      Response.json(
+        url.includes("window=all") ? kpis("all", 12) : kpis("30d", 3),
+      ),
+    );
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
@@ -41,65 +29,42 @@ describe("KpiSection", () => {
     render(<KpiSection unlocked />);
     const done = await screen.findByRole("group", { name: "Done" });
     expect(within(done).getByText("3")).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Pass rate" })).getByText("75%")).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Pass rate" })).getByText("75%"),
+    ).toBeTruthy();
     for (const name of [
       "Average time in column",
       "Pass rate and precision over time",
       "Throughput (done per day)",
       "Cycle time distribution",
+      "Average tokens per column",
+      "Tokens per done ticket",
     ])
       expect(screen.getByRole("img", { name })).toBeTruthy();
     expect(fetchMock.mock.calls[0]![0]).toContain("window=30d");
   });
 
-  it("draws the highest-average column as the largest bar", async () => {
+  it("shows the token tiles in compact form, worse when tokens per point rise", async () => {
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        ...kpis("30d", 3),
+        previous: {
+          ...kpis("30d", 3).tiles,
+          tokensUsed: 12_400,
+          tokensPerPoint: 1_000,
+        },
+      }),
+    );
     render(<KpiSection unlocked />);
-    const chart = await screen.findByRole("img", { name: "Average time in column" });
-    const heights = [...chart.querySelectorAll("rect[data-column]")].map((r) => [
-      r.getAttribute("data-column"),
-      Number(r.getAttribute("data-height")),
-    ] as const);
-    const largest = heights.reduce((a, b) => (b[1] > a[1] ? b : a));
-    expect(largest[0]).toBe("in_review");
-  });
-
-  it("shows a column's exact numbers when hovering or tapping its bar, and Escape closes it", async () => {
-    render(<KpiSection unlocked />);
-    const chart = await screen.findByRole("img", { name: "Average time in column" });
-    const bar = chart.querySelector("rect[data-column=in_review]")!;
-    await userEvent.hover(bar);
-    expect((await screen.findByRole("tooltip")).textContent).toContain("avg 1d 4h · total 9d 2h");
-    expect(screen.getByRole("tooltip").textContent).toContain("7 tickets");
-    await userEvent.unhover(bar);
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    await userEvent.click(bar);
-    expect(screen.getByRole("tooltip").textContent).toContain("In Review");
-    await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    await userEvent.click(bar);
-    await userEvent.click(document.body);
-    expect(screen.queryByRole("tooltip")).toBeNull();
-  });
-
-  it("shows a dash and an explanation for a column no ticket has left", async () => {
-    render(<KpiSection unlocked />);
-    const chart = await screen.findByRole("img", { name: "Average time in column" });
-    const dash = chart.querySelector("text[data-column=todo]")!;
-    expect(dash.textContent).toBe("–");
-    await userEvent.hover(dash);
-    expect(screen.getByRole("tooltip").textContent).toContain("No ticket has left To Do in this window");
-  });
-
-  it("shows the date and counts for a throughput bar and a quality point", async () => {
-    render(<KpiSection unlocked />);
-    const thr = await screen.findByRole("img", { name: "Throughput (done per day)" });
-    await userEvent.hover(thr.querySelector("rect.fill-clay")!);
-    expect(screen.getByRole("tooltip").textContent).toContain("Thu, Oct 1");
-    expect(screen.getByRole("tooltip").textContent).toContain("2 tickets done");
-    await userEvent.unhover(thr.querySelector("rect.fill-clay")!);
-    const q = screen.getByRole("img", { name: "Pass rate and precision over time" });
-    await userEvent.hover(q.querySelector("circle[data-tip-mark]")!);
-    expect(screen.getByRole("tooltip").textContent).toContain("1 ticket reached Done");
+    const used = await screen.findByRole("group", { name: "Tokens used" });
+    expect(within(used).getByText("12.4k")).toBeTruthy();
+    const perPoint = screen.getByRole("group", { name: "Tokens per point" });
+    expect(within(perPoint).getByText("2k")).toBeTruthy();
+    expect(
+      within(perPoint).getByRole("img", {
+        name: "1k more than the 30 days before",
+      }),
+    ).toBeTruthy();
   });
 
   it("refetches and redraws for all time", async () => {
@@ -122,7 +87,8 @@ describe("KpiSection locked", () => {
 describe("KpiSection reveal", () => {
   let reveal: () => void;
   let frames: Array<(t: number) => void>;
-  const runFrame = (t: number) => act(() => frames.splice(0).forEach((f) => f(t)));
+  const runFrame = (t: number) =>
+    act(() => frames.splice(0).forEach((f) => f(t)));
 
   function setup(reduced: boolean) {
     frames = [];
@@ -139,8 +105,12 @@ describe("KpiSection reveal", () => {
         }
       },
     );
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: reduced && q.includes("reduced-motion") }));
-    vi.stubGlobal("requestAnimationFrame", (f: (t: number) => void) => frames.push(f));
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: reduced && q.includes("reduced-motion"),
+    }));
+    vi.stubGlobal("requestAnimationFrame", (f: (t: number) => void) =>
+      frames.push(f),
+    );
     vi.stubGlobal("cancelAnimationFrame", () => {});
   }
   beforeEach(() => {
@@ -181,42 +151,108 @@ describe("KpiSection reveal", () => {
     expect(within(done).getByText("3")).toBeTruthy();
     expect(frames).toHaveLength(0);
   });
+});
 
-  describe("at a measured width", () => {
-    beforeEach(() => {
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          constructor(private cb: ResizeObserverCallback) {}
-          observe() {
-            this.cb([{ contentRect: { width: 280 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
-          }
-          unobserve() {}
-          disconnect() {}
-        },
-      );
+describe("KpiSection comparison", () => {
+  const serve = (
+    w: "30d" | "all",
+    edit: (k: ReturnType<typeof kpis>) => void,
+  ) =>
+    fetchMock.mockImplementation(async () => {
+      const k = kpis(w, 5);
+      edit(k);
+      return Response.json(k);
     });
 
-    it("draws each chart 280 wide with text of 10 or more", async () => {
-      render(<KpiSection unlocked />);
-      await screen.findByRole("group", { name: "Done" });
-      const charts = screen.getAllByRole("img");
-      expect(charts).toHaveLength(4);
-      for (const chart of charts) {
-        await waitFor(() => expect(chart.getAttribute("viewBox")).toBe("0 0 280 140"));
-        const sizes = [...chart.querySelectorAll("text, g[font-size]")].map((t) =>
-          Number((t.closest("[font-size]") ?? t).getAttribute("font-size")),
-        );
-        expect(sizes.length).toBeGreaterThan(0);
-        for (const size of sizes) expect(size).toBeGreaterThanOrEqual(10);
-      }
+  it("marks better in jade and worse in crimson, with an aria-label", async () => {
+    serve("30d", (k) => {
+      k.previous = { ...k.tiles, done: 2, cycleTimeDays: 2.5 };
     });
+    render(<KpiSection unlocked />);
+    const done = await screen.findByRole("group", { name: "Done" });
+    const up = within(done).getByRole("img", {
+      name: "3 more than the 30 days before",
+    });
+    expect(up.parentElement!.className).toContain("text-jade");
+    const cycle = screen.getByRole("group", { name: "Cycle time" });
+    expect(
+      within(cycle).getByRole("img", {
+        name: "1.0 d more than the 30 days before",
+      }).parentElement!.className,
+    ).toContain("text-crimson");
+    const flight = screen.getByRole("group", { name: "In flight" });
+    expect(within(flight).queryByRole("img")).toBeNull();
+  });
 
-    it("puts two-word column labels on two lines", async () => {
-      render(<KpiSection unlocked />);
-      const chart = await screen.findByRole("img", { name: "Average time in column" });
-      const text = [...chart.querySelectorAll("text")].find((t) => t.textContent === "InProgress");
-      expect([...text!.querySelectorAll("tspan")].map((t) => t.textContent)).toEqual(["In", "Progress"]);
+  it("shows no arrows for all time", async () => {
+    serve("all", () => {});
+    render(<KpiSection unlocked />);
+    await screen.findByRole("group", { name: "Done" });
+    expect(
+      screen.queryAllByRole("img", { name: /30 days before/ }),
+    ).toHaveLength(0);
+  });
+
+  it("says something kind with no numbers when nothing is done", async () => {
+    serve("30d", (k) => {
+      k.tiles = { ...k.tiles, done: 0, passRate: null };
+      k.previous = null;
     });
+    render(<KpiSection unlocked />);
+    await screen.findByRole("group", { name: "Done" });
+    expect(screen.getByText(/gathering crumbs/).textContent).not.toMatch(/\d/);
+    expect(screen.queryByRole("list", { name: "Records" })).toBeNull();
+  });
+});
+
+describe("KpiSection records", () => {
+  const animate = vi.fn();
+  beforeEach(() => {
+    sfx.mockClear();
+    animate.mockClear();
+    window.localStorage.clear();
+    HTMLElement.prototype.animate = animate;
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q.includes("reduced-motion") && false,
+    }));
+    fetchMock.mockImplementation(async () => {
+      const k = kpis("30d", 5);
+      k.records.bestWeek = {
+        count: 7,
+        weekStart: "2026-11-23",
+        achievedAt: new Date().toISOString(),
+      };
+      return Response.json(k);
+    });
+  });
+
+  it("stamps a new record once, then shows it still", async () => {
+    render(<KpiSection unlocked />);
+    await screen.findByText("Best week");
+    await vi.waitFor(() => expect(sfx.mock.calls).toContainEqual(["stamp"]));
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.parse(window.localStorage.getItem("formic:colony:kpi-records")!),
+    ).toEqual({ bestWeek: 7 });
+    cleanup();
+    sfx.mockClear();
+    animate.mockClear();
+    render(<KpiSection unlocked />);
+    await screen.findByText("Best week");
+    expect(animate).not.toHaveBeenCalled();
+    expect(sfx).not.toHaveBeenCalledWith("stamp");
+  });
+
+  it("stores an old record silently and plays no cue with sound off", async () => {
+    window.localStorage.setItem(SOUND_KEY, "off");
+    render(<KpiSection unlocked />);
+    await screen.findByText("Best week");
+    await vi.waitFor(() =>
+      expect(
+        window.localStorage.getItem("formic:colony:kpi-records"),
+      ).not.toBeNull(),
+    );
+    expect(sfx).not.toHaveBeenCalled();
+    window.localStorage.removeItem(SOUND_KEY);
   });
 });

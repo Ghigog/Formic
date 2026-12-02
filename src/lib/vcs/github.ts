@@ -317,8 +317,14 @@ export class GitHubClient implements VcsClient {
     } catch (e) {
       if (!(e instanceof VcsError)) throw e;
       // 422 here means the merge would conflict, or the branch is already
-      // current. Neither is an error worth failing a run over; the caller
-      // re-reads mergeability and decides.
+      // current. Already current is the update done, as the mock and GitLab
+      // say it: not a failure that hands a stacked pull request to a review
+      // or refuses a person's re-run.
+      if (e.status === 422 && /no new commits on the base branch/i.test(e.message)) {
+        return { ok: true, updated: false };
+      }
+      // A conflict is not an error worth failing a run over either; the
+      // caller re-reads mergeability and decides.
       if (e.status === 422) {
         return {
           ok: false,
@@ -499,6 +505,11 @@ export class GitHubClient implements VcsClient {
       await this.request("PATCH", `/pulls/${pull.number}`, { state: "closed" });
     }
     return stale.map((p) => p.number);
+  }
+
+  async closePullRequest(number: number, reason: string): Promise<void> {
+    await this.comment(number, reason);
+    await this.request("PATCH", `/pulls/${number}`, { state: "closed" });
   }
 
   async dispatchWorkflow(file: string, ref: string, inputs: Record<string, string>): Promise<void> {
@@ -911,12 +922,12 @@ export class GitHubClient implements VcsClient {
     }
   }
 
-  async countCommits(branch: string): Promise<number> {
+  async countCommits(branch: string, until?: Date): Promise<number> {
     // One commit a page, so the last page's number is the count.
     try {
       const { headers, data } = await this.requestWithHeaders<unknown[]>(
         "GET",
-        `/commits?sha=${encodeURIComponent(branch)}&per_page=1`,
+        `/commits?sha=${encodeURIComponent(branch)}&per_page=1${until ? `&until=${until.toISOString()}` : ""}`,
       );
       const last = /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(headers.get("link") ?? "");
       return last ? Number(last[1]) : data.length;

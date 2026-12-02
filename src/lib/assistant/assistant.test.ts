@@ -10,7 +10,7 @@ vi.mock("@/lib/agents/pipeline", async (importOriginal) => ({
   },
 }));
 
-import { answer, cancelPending, PLAYTEST_RULE, finishCliAnswer, history, MAX_ANSWER_MS } from "./turn";
+import { answer, cancelPending, FORMIC_PRODUCT, PLAYTEST_RULE, systemPrompt, sessionSystemPrompt, finishCliAnswer, history, MAX_ANSWER_MS } from "./turn";
 import { applyAction, ASSISTANT_BRANCH_PREFIX, checkAction } from "./actions";
 import { savePreset } from "@/lib/agents/presets";
 import { resetAgents } from "@/lib/agents/registry";
@@ -585,6 +585,26 @@ describe("applying an approved proposal", () => {
 
   it("tells the PM a single playtest fix is a To Do ticket", () => {
     expect(PLAYTEST_RULE).toContain("create_todo_item");
+    expect(PLAYTEST_RULE).toContain("create_todo_card");
+  });
+
+  it("tells the PM session to add one fix with create_todo_card and to name cards by their real keys", async () => {
+    const prompt = await sessionSystemPrompt(PROJECT, null);
+    expect(prompt).toContain("create_todo_card");
+    expect(prompt).toMatch(/create_backlog_card is only for a new capability that needs a PRD/);
+    expect(prompt).toContain("Name a card to the person only by the key and column a tool returned or list_cards shows");
+  });
+
+  it("gives both PM prompts Formic's own product description before the person's brief", async () => {
+    for (const build of [sessionSystemPrompt, systemPrompt]) {
+      const prompt = await build(PROJECT, "Be terse.");
+      expect(prompt).toContain(FORMIC_PRODUCT);
+      expect(prompt.indexOf(FORMIC_PRODUCT)).toBeLessThan(prompt.indexOf("The person's instructions for you:\nBe terse."));
+      expect(prompt.endsWith("Be terse.")).toBe(true);
+    }
+    for (const word of ["Product", "Architect", "Coder", "Reviewer", "Sentinel", "colony", "Playtest"]) {
+      expect(FORMIC_PRODUCT).toContain(word);
+    }
   });
 
   async function plannedTickets() {
@@ -910,28 +930,53 @@ describe("re-running CI on a red ticket", () => {
       branchName: "formic/t-1",
       blockedReason,
     });
-    return { ticket: ticket!, client };
+    return { ticket: ticket!, client, pull };
   }
 
-  it("does not re-run a failure the code caused, and proposes updating from main", async () => {
-    const { ticket, client } = await seedRed("Waiting on #726, then updates from main", "blocked");
+  it("does not re-run a failure the code caused, and brings main in instead", async () => {
+    const { ticket, client, pull } = await seedRed("Waiting on #726, then updates from main", "blocked");
     await client.commitFile("formic/t-1", "src/lib/example.ts", "x", "c");
+    MockVcsClient.behindBase(pull.number);
 
-    await expect(applyAction(PROJECT, { type: "rerun_ci", key: ticket.key })).rejects.toThrow(/has not changed/);
+    const said = await applyAction(PROJECT, { type: "rerun_ci", key: ticket.key });
 
+    expect(said).toMatch(/T-1/);
     expect(MockVcsClient.runner().reruns).toEqual([]);
     const { messages } = await repository().assistantMessages(PROJECT);
-    const warning = messages.at(-1)!;
-    expect(warning.content).toContain("a re-run tests the same commit");
-    expect(warning.proposals[0]).toMatchObject({ summary: "Update T-1 from main", action: { type: "update_branch", key: "T-1" } });
+    expect(messages.flatMap((m) => m.proposals)).toEqual([]);
   });
 
-  it("does not re-run when the failing check's annotation names a file in the repository", async () => {
+  it("does not re-run when the failing check's annotation names a file in the repository and main has moved", async () => {
+    const { ticket, client, pull } = await seedRed("CI is red on build.");
+    await client.commitFile("formic/t-1", "src/lib/example.ts", "x", "c");
+    MockVcsClient.behindBase(pull.number);
+
+    await applyAction(PROJECT, { type: "rerun_ci", key: ticket.key });
+    expect(MockVcsClient.runner().reruns).toEqual([]);
+  });
+
+  it("re-runs on a branch already current with main, where there is nothing to bring in", async () => {
+    // It used to try to update the branch and fail with GitHub's "no new
+    // commits on the base branch", leaving the person no way to retry.
     const { ticket, client } = await seedRed("CI is red on build.");
     await client.commitFile("formic/t-1", "src/lib/example.ts", "x", "c");
 
-    await expect(applyAction(PROJECT, { type: "rerun_ci", key: ticket.key })).rejects.toThrow(/same commit/);
-    expect(MockVcsClient.runner().reruns).toEqual([]);
+    expect(await applyAction(PROJECT, { type: "rerun_ci", key: ticket.key })).toBe(`Re-running ci / test on T-1's pull request #${ticket.prNumber ?? (await repository().ticketDetail(ticket.id))!.prNumber}.`);
+    expect(MockVcsClient.runner().reruns).toEqual([55]);
+  });
+
+  it("re-runs on the commit the Reviewer approved, and puts a blocked card back in review so a green run merges it", async () => {
+    const { ticket, client, pull } = await seedRed("Out of reviews: ci / test fails on the approved commit of pull request #1", "blocked");
+    await client.commitFile("formic/t-1", "src/lib/example.ts", "x", "c");
+    MockVcsClient.behindBase(pull.number);
+    await repository().updateTicket(ticket.id, { reviewedSha: (await client.pullRequest(pull.number)).headSha });
+
+    await applyAction(PROJECT, { type: "rerun_ci", key: ticket.key });
+
+    expect(MockVcsClient.runner().reruns).toEqual([55]);
+    const after = (await repository().ticketDetail(ticket.id))!;
+    expect(after.status).toBe("review");
+    expect(after.blockedReason).toBeNull();
   });
 
   it("re-runs a failure with no code annotation, as before", async () => {

@@ -1,12 +1,13 @@
 import "server-only";
 
+import { workedOn } from "./limit-lift";
 import { z } from "zod";
 
 import { MODELS } from "./anthropic";
 import { applyCardAction, cardActionSchema, CARD_ACTIONS_GUIDE, type CardAction } from "./card-actions";
 import { scopeAsked } from "@/lib/coder/scope-request";
 import { claudeSpeak, openAiSpeak, runChatLoop, type Speak, type ToolDef } from "./chat-loop";
-import { DISPLAY_RULE } from "./prompts";
+import { DISPLAY_RULE, MOCKUP_RULE } from "./prompts";
 import { truncate } from "./coding-loop";
 import { launch } from "./pipeline";
 import { columnChatAgentFor } from "./presets";
@@ -19,7 +20,7 @@ import { repository } from "@/lib/db";
 import type { CardChatMessage } from "@/lib/db/repository";
 import { COLUMN_AGENT_ROLE, AGENT_ROLE_LABELS, type BoardCard } from "@/lib/domain/entities";
 import type { FormicEvent } from "@/lib/domain/events";
-import { answerNote, isQuestion } from "@/lib/domain/question";
+import { answerNote, isQuestion, mockupOffered, mockupShown, PM_ANSWER_PREFIX } from "@/lib/domain/question";
 import { COLUMN_LABELS, columnFor, columnOf, isStalled } from "@/lib/domain/status";
 import { ACTIVITY_EVENTS, activityOf } from "@/lib/domain/ticket-view";
 import { extractJson } from "@/lib/llm/openai-compat";
@@ -546,8 +547,15 @@ async function reply(
     const creds = await credentialsForProject(project);
     const client = vcs(project.repoFullName, creds.repoToken);
     const done: string[] = [];
+    let proven = false;
     const act = async (action: CardAction) => {
       if (answered) return "Not done: the work already started again with their answer.";
+      // The model is acting, so its account has usage: lifted before the
+      // action, so a restart it asks for is not held by a stale mark.
+      if (!proven) {
+        proven = true;
+        await workedOn(projectId, agentPresetId);
+      }
       const result = await applyCardAction(projectId, cardKind, cardId, action);
       done.push(result);
       return result;
@@ -562,6 +570,7 @@ async function reply(
     tokensIn += ran.usage.tokensIn;
     tokensOut += ran.usage.tokensOut;
     costCents += ran.usage.costCents;
+    if (!proven && ran.usage.tokensOut > 0) await workedOn(projectId, agentPresetId);
     if (ran.end === "answered") {
       await finish(messageId, {
         content: ran.text || done.join("\n") || "I have nothing to add.",
@@ -664,6 +673,9 @@ export async function finishCliCardChat(
     } catch {
       // Not JSON: the text is the reply.
     }
+    // It answered, so its account has usage: lifted before its actions run,
+    // so a restart it asks for is not held by a stale mark.
+    await workedOn(projectId, message.agentPresetId);
     const parsed = cliAnswerSchema.safeParse(raw);
     if (!parsed.success) {
       await finish(messageId, { content: answerText.trim(), status: "done" });
@@ -760,6 +772,18 @@ async function clearEpicQuestion(projectId: string, card: BoardCard): Promise<vo
 }
 
 /**
+ * What the redo adds when the question carried an open mockup offer. The agent
+ * reads the person's intent; a PM answer is never an acceptance.
+ */
+function mockupInstruction(reason: string, text: string): string {
+  if (!mockupOffered(reason)) return "";
+  if (text.trim().startsWith(PM_ANSWER_PREFIX)) {
+    return "\n\nYou offered a mockup. This answer is the PM's, not the person's, so it does not accept it: carry on with no mockup.";
+  }
+  return `\n\nYou offered a mockup. If their words accept the offer ("yes", "show me" or similar), build it now and ask the question again below it:\n${MOCKUP_RULE}\nIf they answered the question directly or said no, carry on with no mockup and do not offer one again.`;
+}
+
+/**
  * Saves the person's answer to the card's question as a note. A ticket that
  * asked from To Do stays there, ready; the answer does not start it. A ticket
  * stalled elsewhere, or an Epic, carries on with the answer.
@@ -774,6 +798,17 @@ async function answerQuestion(
   const note = answerNote(reason, text);
   if (cardKind === "ticket") await addNote(projectId, cardId, note);
   else await addEpicNote(projectId, cardId, note);
+  // The person answered a question whose mockup was shown: the design step is
+  // done, and the mockup is the agreed look. Saved as its own note so the
+  // rewritten PRD or tickets link it and the offer is not made again.
+  const shown = mockupShown(reason);
+  if (shown && cardKind === "epic") {
+    await addEpicNote(
+      projectId,
+      cardId,
+      `The design step is done. The agreed look is the ${shown.fidelity} mockup at /api/attachments/${shown.attachmentId}. Link it in the PRD and the tickets, and do not offer a mockup again.`,
+    );
+  }
   // A ticket asked from To Do (a new board's design ticket) has nothing to
   // redo yet. The answer is saved for later and the card stays in To Do as a
   // plain ready card: the person starts it by moving it, and the Coder reads
@@ -797,7 +832,7 @@ async function answerQuestion(
     ? null
     : await applyCardAction(projectId, cardKind, cardId, {
     type: "redo",
-    instruction: `${note}\n\nCarry on with this ticket's work, using their answer. Do not redo what is already done. If their answer does not settle what you asked, ask a narrower follow-up question instead of guessing.`,
+    instruction: `${note}\n\nCarry on with this ticket's work, using their answer. Do not redo what is already done. If their answer does not settle what you asked, ask a narrower follow-up question instead of guessing.${mockupInstruction(reason, text)}`,
   });
   // The agent writes the reply, so it fits what they said: an answer, a
   // question back, or something that leaves the question open.

@@ -3,7 +3,7 @@ import "server-only";
 import { withCardActor } from "@/lib/auth/actor";
 import { attemptsFor, inProcessBudget } from "@/lib/budget/in-process";
 import { applyShowcase, launch, startRun } from "@/lib/agents/pipeline";
-import type { BlockedByFix, FailingCheck, ReviewVerdict } from "@/lib/agents/ports";
+import type { FailingCheck, ReviewVerdict } from "@/lib/agents/ports";
 import type { BoardCard } from "@/lib/domain/entities";
 import { type Checkout, commitAndPush, openCheckout, rebaseOntoTarget } from "@/lib/coder/checkout";
 import { runCoderAgent, stallTicket, taskFor, ticketOrigin } from "@/lib/coder/pipeline";
@@ -16,9 +16,8 @@ import { prdSchema } from "@/lib/domain/entities";
 import { REVIEW_CEILING, waitedOn } from "@/lib/domain/notice";
 import { violationsInDiff } from "@/lib/domain/scope";
 import { publish } from "@/lib/events/bus";
-import { postPmMessage } from "@/lib/assistant/pm-messages";
 import { proposeFollowUps } from "@/lib/assistant/follow-up-messages";
-import { recordFollowUps, requestFix, waitingOnFixReason } from "@/lib/board/follow-ups";
+import { recordFollowUps } from "@/lib/board/follow-ups";
 import { recordRubricFixes } from "@/lib/board/rubric-fixes";
 import { positionForIndex } from "@/lib/ordering";
 import {
@@ -32,9 +31,8 @@ import {
   mergeTarget,
   vcs,
 } from "@/lib/vcs";
-import { type Workspace, commandFailure, scopedWorkspace } from "@/lib/sandbox/workspace";
+import { type Workspace, commandFailure, guidedWorkspace, scopedWorkspace } from "@/lib/sandbox/workspace";
 import { inTicketLane } from "./lane";
-import { classifyFailure } from "./rerun/classify";
 import {
   type MergeBatch,
   claimMergeSlot,
@@ -71,7 +69,7 @@ import { cliPrompt, showcaseSummaries, startCliAnswer, startJobRun } from "@/lib
  * to sit in indefinitely.
  */
 
-const STAGE_PR = 6;
+export const STAGE_PR = 6;
 const STAGE_MERGE = 7;
 
 /**
@@ -394,6 +392,8 @@ function ceilingReason(
   red: CheckSummary[],
   maxReviews: number,
   logs: FailingCheck[],
+  /** Whether the board already ran the red checks a second time, on a branch up to date with its base. */
+  retried = false,
 ): string {
   if (red.length === 0) {
     return `${REVIEW_CEILING}: ${ticket.key} was reviewed ${maxReviews} times without being approved`;
@@ -404,10 +404,14 @@ function ceilingReason(
     const notes = log.annotations.slice(0, 3).map((a) => `${a.path}${a.line ? `:${a.line}` : ""} ${a.message}`);
     return [`${log.name}: ${log.summary}`, ...notes];
   });
+  const again = retried ? `, again after the board ran it a second time on a branch up to date with ${pull.baseBranch}` : "";
+  const rerun = retried
+    ? `A green run of ${names} still merges it by itself. Or say`
+    : `Re-run ${names} on GitHub and the card carries on by itself if it passes, or say`;
   const options = approved
     ? [
-        `${names} fails on the commit the Reviewer Agent approved on pull request #${pull.number}, so the change is vouched for and the check is the question.`,
-        `Re-run ${names} on GitHub and the card carries on by itself if it passes, or say "resume" in ${ticket.key}'s chat to give the reviews another go at it, or close the pull request and move ${ticket.key} to To Do, then In Progress, to redo it on the current code.`,
+        `${names} fails on the commit the Reviewer Agent approved on pull request #${pull.number}${again}, so the change is vouched for and the check is the question.`,
+        `${rerun} "resume" in ${ticket.key}'s chat to give the reviews another go at it, or close the pull request and move ${ticket.key} to To Do, then In Progress, to redo it on the current code.`,
       ]
     : [
         `You can re-run ${names} on GitHub, say "resume" in ${ticket.key}'s chat to give the reviews another go, or close the pull request and move ${ticket.key} to To Do, then In Progress, to redo it.`,
@@ -616,21 +620,13 @@ export async function closeAlreadyDone(
     }
     // Nothing in the code needed changing, so a red check on this unchanged
     // head is not the code's: it failed on its own (a network stall in an
-    // install, a lost runner). Left as it is, the review sends the ticket
-    // back for the same red check, the coder finds nothing to do again, and
-    // the two go round for as long as the attempts last.
-    const rerun = await rerunRedActions(client, pull.headBranch, await client.checksFor(pull.headSha), {
-      onlyWithReason: true,
-    }).catch(() => ({ started: 0, declined: [] as string[] }));
-    if (rerun.started === 0 && rerun.declined.length > 0) {
-      await stallTicket(
-        projectId,
-        ticket,
-        `${rerun.declined.join(", ")} failed on code that has not changed, and was not run again: its log shows no network or install error, lost runner or known-unreliable test, so a repeat would fail the same way. The failure needs a fix.`,
-        { blocked: true, stalledIn: "in_review", stage: STAGE_PR },
-      );
-      return;
-    }
+    // install, a lost runner, a slow test). Left as it is, the review sends
+    // the ticket back for the same red check, the coder finds nothing to do
+    // again, and the two go round for as long as the attempts last.
+    // Still red after that: the review fixes it in the pull request, whoever
+    // caused it, rather than the card stopping to say "the failure needs a fix".
+    const retry = await retryBeforeStopping(projectId, ticket, client, pull);
+    if (retry === "updating") return;
     await repository().updateTicket(ticket.id, {
       status: "review",
       stalledIn: null,
@@ -669,39 +665,64 @@ export async function rerunRedActions(
   client: VcsClient,
   branch: string,
   checks: CheckSummary[],
-  options: { onlyWithReason: true },
-): Promise<{ started: number; declined: string[] }>;
-export async function rerunRedActions(client: VcsClient, branch: string, checks: CheckSummary[]): Promise<number>;
-export async function rerunRedActions(
-  client: VcsClient,
-  branch: string,
-  checks: CheckSummary[],
-  options?: { onlyWithReason: true },
-): Promise<number | { started: number; declined: string[] }> {
-  const byRun = new Map<string, string>();
-  for (const c of failing(checks)) {
-    const id = /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? "")?.[1];
-    if (id && !byRun.has(id)) byRun.set(id, c.name);
-  }
-  const declined: string[] = [];
+  /** A re-run a person asked for goes through on any attempt; the board's own stop at one. */
+  options: { asked?: boolean } = {},
+): Promise<number> {
+  const runIds = redRunIds(checks);
   let started = 0;
-  if (byRun.size > 0) {
+  if (runIds.length > 0) {
     const runs = await client.branchRuns(branch);
-    for (const [id, name] of byRun) {
+    for (const id of runIds) {
       const run = runs.find((r) => /\/runs\/(\d+)/.exec(r.url)?.[1] === id);
-      if (run && run.attempt > 1) continue;
-      if (options?.onlyWithReason) {
-        const log = run ? await client.runLog(run.url).catch(() => null) : null;
-        if (!classifyFailure(log).rerun) {
-          declined.push(name);
-          continue;
-        }
-      }
+      if (run && run.attempt > 1 && !options.asked) continue;
       await client.rerunFailedJobs(Number(id));
       started++;
     }
   }
-  return options ? { started, declined } : started;
+  return started;
+}
+
+/** The Actions run ids behind the red checks, each once. */
+function redRunIds(checks: CheckSummary[]): string[] {
+  const ids = failing(checks).map((c) => /\/actions\/runs\/(\d+)/.exec(c.detailsUrl ?? "")?.[1]);
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+function failingNames(checks: CheckSummary[]): string {
+  return failing(checks).map((c) => c.name).join(", ") || "CI";
+}
+
+/**
+ * What the board does about red CI on a head nobody is changing, before it
+ * stops for a person: bring the base in if the branch is behind it (main may
+ * hold the fix, and it runs CI afresh), else run the failed jobs again once.
+ *
+ * A red check is not proof the code is wrong: a slow test, a lost runner or a
+ * network stall fails on its own, and a person asked to "re-run it on GitHub"
+ * was being asked to do what the board can. "spent" means both are used up:
+ * red again after a re-run, on a branch up to date with its base. Only then
+ * is there something for a person, or a fix, to decide. "none" means there
+ * was no red Actions run to repeat.
+ */
+export async function retryBeforeStopping(
+  projectId: string,
+  ticket: TicketDetail,
+  client: VcsClient,
+  pull: PullRequestDetail,
+): Promise<"updating" | "rerun" | "spent" | "none"> {
+  if (await bringMainInIfBehind(projectId, ticket, client, pull).catch(() => false)) return "updating";
+  const checks = await client.checksFor(pull.headSha).catch(() => [] as CheckSummary[]);
+  if (redRunIds(checks).length === 0) return "none";
+  const started = await rerunRedActions(client, pull.headBranch, checks).catch(() => 0);
+  if (started === 0) return "spent";
+  await publish(projectId, {
+    type: "run.thought",
+    runId: "",
+    ticketId: ticket.id,
+    kind: "text",
+    text: `${failingNames(checks)} failed on a commit nobody is changing, so the board is running it again once.`,
+  });
+  return "rerun";
 }
 
 /**
@@ -1073,7 +1094,7 @@ export async function mergeByPerson(
 /**
  * One merge at a time, each rebased on the result of the last. Conflicts the
  * agent cannot resolve cleanly park the card rather than being forced
- * through; see the risk note in docs/tasks/PROT-07-reviewer-agent.md.
+ * through.
  */
 async function mergeTicket(
   projectId: string,
@@ -1223,7 +1244,7 @@ async function releaseDependents(
   for (const card of cards) if (card.id === merged.id) card.status = "merged";
   await releaseWaiting(projectId, cards);
   await reviewAgainAfterFix(projectId, merged, cards);
-  await proposeUpdates(projectId, merged, cards).catch((e: unknown) => console.error("[formic] proposing branch updates failed:", e));
+  await updateBehind(projectId, merged, cards).catch((e: unknown) => console.error("[formic] updating branches from main failed:", e));
 }
 
 /** Blocked cards whose reason waited on this pull request take main into their branch. */
@@ -1238,8 +1259,9 @@ async function updateWaiters(projectId: string, prNumber: number): Promise<void>
 }
 
 /**
- * The Reviewer blocked a ticket on a fix of its own (blockOnFix). That fix
- * has merged: bring main into the ticket's branch, which reviews the new head.
+ * A blocked ticket waited on another ticket that has now merged (a fix it
+ * needed, or one raised before the Reviewer fixed red CI in place): bring
+ * main into its branch, which reviews the new head.
  */
 async function reviewAgainAfterFix(projectId: string, merged: TicketDetail, cards: BoardCard[]): Promise<void> {
   for (const card of cards) {
@@ -1254,10 +1276,11 @@ async function reviewAgainAfterFix(projectId: string, merged: TicketDetail, card
 
 /**
  * Blocked tickets with an open pull request that is behind the base, and are
- * not waiting on a fix that has yet to land, get one "Update KEY from main"
- * proposal from the PM; none while an earlier one is still undecided.
+ * not waiting on a fix that has yet to land, take main into their branch on
+ * their own: bringing the base in is what can turn them green, and nobody
+ * needs to be asked for it.
  */
-async function proposeUpdates(projectId: string, merged: TicketDetail, cards: BoardCard[]): Promise<void> {
+async function updateBehind(projectId: string, merged: TicketDetail, cards: BoardCard[]): Promise<void> {
   const repo = repository();
   const candidates = cards.filter((c) => {
     if (c.kind !== "ticket" || c.status !== "blocked" || !c.prNumber || c.archived || c.id === merged.id) return false;
@@ -1270,33 +1293,17 @@ async function proposeUpdates(projectId: string, merged: TicketDetail, cards: Bo
   if (candidates.length === 0) return;
   const project = await projectFor(projectId);
   const client = vcs(project.repoFullName, (await credentialsForProject(project)).repoToken);
-  const asked = new Set(
-    (await repo.assistantMessages(projectId)).messages.flatMap((m) =>
-      m.proposals.flatMap((p) => {
-        const a = p.action as { type?: string; key?: string };
-        return p.state === "proposed" && a.type === "update_branch" && a.key ? [a.key] : [];
-      }),
-    ),
-  );
   for (const card of candidates) {
-    if (asked.has(card.key)) continue;
     const pull = await client.pullRequest(card.prNumber!).catch(() => null);
     if (!pull || pull.merged || pull.state !== "open") continue;
     const behind = await client.compare(pull.headSha, pull.baseBranch).catch(() => null);
     if (!behind || behind.messages.length === 0) continue;
-    await postPmMessage(projectId, {
-      content: `${card.key} is blocked and its branch is behind ${pull.baseBranch}, which has changed since. Bringing ${pull.baseBranch} in may be what turns it green.`,
-      cards: [{ id: card.id, key: card.key, title: card.title }],
-      proposals: [{ summary: `Update ${card.key} from main`, action: { type: "update_branch", key: card.key }, state: "proposed" }],
-    });
+    const waiting = await repo.ticketDetail(card.id);
+    if (!waiting?.prNumber) continue;
+    launch(async () => void (await updateFromMain(projectId, waiting)), `update of ${card.key} from ${pull.baseBranch}`);
   }
 }
 
-/** The ticket stops, naming the failing check and the fix it waits on; the fix is asked for as a ticket of its own. */
-export async function blockOnFix(projectId: string, ticket: TicketDetail, fix: BlockedByFix): Promise<void> {
-  const created = await requestFix(projectId, ticket, fix);
-  await stallTicket(projectId, ticket, waitingOnFixReason(fix, created.key), { blocked: true, stalledIn: "in_review" });
-}
 
 /**
  * PROT-08. Once every ticket under an Epic has merged, the Epic is done: it
@@ -1401,12 +1408,16 @@ async function reviewTicket(
 
   if (attempt > maxReviews) {
     const ceilingClient = vcs(project.repoFullName, (await credentialsForProject(project)).repoToken);
+    // Out of reviews is not out of options: red CI gets the base brought in,
+    // or one more run, before anyone is asked.
+    const retry = red.length > 0 ? await retryBeforeStopping(projectId, ticket, ceilingClient, pull) : "none";
+    if (retry === "updating" || retry === "rerun") return;
     const failing: FailingCheck[] = [];
     for (const check of red) {
       const log = await ceilingClient.checkLog(check.id).catch(() => null);
       if (log) failing.push(log);
     }
-    await stallTicket(projectId, ticket, ceilingReason(ticket, pull, red, maxReviews, failing), {
+    await stallTicket(projectId, ticket, ceilingReason(ticket, pull, red, maxReviews, failing, retry === "spent"), {
       blocked: true,
       stalledIn: "in_review",
     });
@@ -1506,7 +1517,9 @@ async function reviewTicket(
   try {
     const outcome = await (await agentFor(projectId, "reviewer")).review(run.ctx, {
       task: taskFor(ticket, await noteTexts(projectId, ticket.id), undefined, [], origin),
-      workspace: checkout.workspace,
+      // Guided, not strict: a write outside the scope goes through and the
+      // widen-or-wait check below decides what happens to it.
+      workspace: guidedWorkspace(checkout.raw, ticket.fileScope),
       ...review,
     });
 
@@ -1538,23 +1551,25 @@ async function reviewTicket(
       return;
     }
 
-    if (verdict.blockedByFix) {
-      // Not this change's failure: nothing is pushed, and the ticket waits
-      // on a bug ticket of its own instead of going round again.
-      await blockOnFix(projectId, ticket, verdict.blockedByFix);
-      await run.finish(outcome);
-      return;
-    }
-
     const changed = await checkout.raw.changedFiles();
     if (changed.length === 0) {
       if (red.length > 0) {
+        // Main may already hold the fix, or the check failed on its own:
+        // bring main in, or run it again once, before giving up.
+        const retry = await retryBeforeStopping(projectId, ticket, client, pull);
+        if (retry === "updating" || retry === "rerun") {
+          await run.finish(outcome);
+          return;
+        }
+        // The Coder Agent takes it with the failure, on the same pull
+        // request: redoing the work is the board's to do, not the person's.
+        // Reviews keep their count, so the ceiling still ends a loop.
         const reason =
-          `${names} is failing on pull request #${pull.number} and the Reviewer Agent had no fix to offer. ` +
-          `Re-run ${names} on GitHub if the check is the problem; if the change is, close the pull request and ` +
-          `move ${ticket.key} to To Do, then In Progress, to redo it on the current code.`;
-        await stallTicket(projectId, ticket, reason, { blocked: true, stalledIn: "in_review" });
-        await run.finish({ ...outcome, ok: false, error: reason, blocked: true });
+          `${names} is failing on pull request #${pull.number}, again after the board ran it a second time on a branch up to date with ${pull.baseBranch}, ` +
+          `and the review found no fix. Find the failing assertion in the check's log and fix its cause in this pull request, whoever's change caused it. ` +
+          `${verdict.detail.trim() || verdict.summary}`;
+        await run.finish(outcome);
+        await sendBack(projectId, ticket, reason);
         return;
       }
       await run.finish(outcome);
@@ -1568,6 +1583,8 @@ async function reviewTicket(
     // again with the files once they are free.
     const violations = violationsInDiff(changed, ticket.fileScope);
     if (violations.length > 0 && !(await widenScope(projectId, ticket, violations))) {
+      // Give the round back: the review run with the files counts as this one.
+      await repo.updateTicket(ticket.id, { attempts: ticket.attempts });
       await waitForFiles(projectId, ticket, violations);
       await run.finish(outcome);
       return;
@@ -1648,6 +1665,25 @@ export async function updateFromMain(projectId: string, ticket: TicketDetail): P
   return `Brought ${before.baseBranch} into ${ticket.key}; it is in In Review and its new head is reviewed.`;
 }
 
+/**
+ * A red ticket nothing else can fix: when its branch is behind the base,
+ * main is brought in (it may hold the fix) instead of stopping for the
+ * person. True when it was, and the card is in review again.
+ */
+async function bringMainInIfBehind(
+  projectId: string,
+  ticket: TicketDetail,
+  client: ReturnType<typeof vcs>,
+  pull: PullRequestDetail,
+): Promise<boolean> {
+  const behind = await client.compare(pull.headSha, pull.baseBranch).catch(() => null);
+  if (!behind || behind.messages.length === 0) return false;
+  const fresh = await repository().ticketDetail(ticket.id);
+  if (!fresh?.prNumber) return false;
+  launch(async () => void (await updateFromMain(projectId, fresh)), `update of ${ticket.key} from ${pull.baseBranch}`);
+  return true;
+}
+
 /** The hand-off a restack uses for a pull request it could not rebase: the Reviewer Agent, in the ticket's lane. */
 export function handToReviewer(projectId: string): (ticketId: string, prNumber: number) => void {
   return (ticketId, prNumber) =>
@@ -1717,6 +1753,50 @@ const NO_USAGE = { model: "none", tokensIn: 0, tokensOut: 0, costCents: 0 };
  * that keeps coming back, waits for a person. It counts against the same
  * ceiling as reviews.
  */
+/** The note that marks a ticket already rebuilt once, so a second conflict stops instead of looping. */
+const REBUILT_NOTE = "Rebuilt on the current code after a conflict the review could not resolve.";
+
+/**
+ * A conflict the review could not resolve in all its goes: the base moved a
+ * long way under the ticket. A person told to "close the pull request and
+ * redo it on the current code" hands that straight back to an agent, so the
+ * board does it: the pull request is closed with the reason, its branch kept
+ * for reference, and the Coder Agent builds the same change again from the
+ * current base, briefed with where the old one is. Once only: a rebuild that
+ * conflicts as badly means two tickets want different things, a product
+ * decision, and the card stops then. Not for a ticket other pull requests are
+ * stacked on, whose base would vanish.
+ */
+async function rebuildOnBase(projectId: string, ticket: TicketDetail, pull: PullRequestDetail, maxReviews: number): Promise<boolean> {
+  if (!ticket.branchName) return false;
+  if ((await noteTexts(projectId, ticket.id)).some((n) => n.includes(REBUILT_NOTE))) return false;
+  const repo = repository();
+  const stackedOn = (await repo.boardCards(projectId)).some(
+    (c) => c.kind === "ticket" && c.dependsOn.includes(ticket.id) && c.prNumber !== null && c.status !== "merged",
+  );
+  if (stackedOn) return false;
+  const project = await projectFor(projectId);
+  const client = vcs(project.repoFullName, (await credentialsForProject(project)).repoToken);
+  const closed = await client
+    .closePullRequest(
+      pull.number,
+      `Closed without merging: this conflicts with \`${pull.baseBranch}\` in a way the review could not resolve in ${maxReviews} goes. ` +
+        `${ticket.key} is being rebuilt on the current code in a new pull request; the branch \`${ticket.branchName}\` is kept for reference.`,
+    )
+    .then(() => true, () => false);
+  if (!closed) return false;
+  await addNote(
+    projectId,
+    ticket.id,
+    `${REBUILT_NOTE} The previous attempt is pull request #${pull.number}, on the branch ${ticket.branchName}: fetch it and read its diff ` +
+      `against ${pull.baseBranch} (git fetch origin ${ticket.branchName} && git diff origin/${pull.baseBranch}...FETCH_HEAD), then make the same ` +
+      `change on the current code. Do not merge or copy that branch: ${pull.baseBranch} has moved under it, and what changed there may be why.`,
+  );
+  await repo.updateTicket(ticket.id, { attempts: 0, reviewedSha: null, reviewedHead: null, stackedOn: null });
+  await sendBack(projectId, ticket, `${ticket.key} conflicted with ${pull.baseBranch} beyond what the review could resolve, so it is rebuilt on the current code.`);
+  return true;
+}
+
 async function resolveConflicts(
   projectId: string,
   ticket: TicketDetail,
@@ -1734,6 +1814,19 @@ async function resolveConflicts(
   const project = await projectFor(projectId);
   const maxReviews = await attemptsFor(project.ownerId, "review");
   if (attempt > maxReviews) {
+    if (await rebuildOnBase(projectId, ticket, pull, maxReviews)) return;
+    const rebuilt = (await noteTexts(projectId, ticket.id)).some((n) => n.includes(REBUILT_NOTE));
+    if (rebuilt) {
+      // Rebuilt on the current code and in conflict again: the two changes
+      // likely want different things, which is the person's to decide.
+      return stallTicket(
+        projectId,
+        ticket,
+        `${ticket.key}'s pull request #${pull.number} conflicts with ${pull.baseBranch} again, after the review's ${maxReviews} goes and a rebuild on the current code: ` +
+          `it and what changed on ${pull.baseBranch} may want different things. Say in ${ticket.key}'s chat which should win, and it is redone that way.`,
+        { blocked: true, stalledIn: "in_review" },
+      );
+    }
     return stall(`The Reviewer Agent has already had ${maxReviews} goes at this pull request.`);
   }
   const branch = ticket.branchName;
@@ -2088,7 +2181,11 @@ export async function approve(
     }
     const fresh = await repo.ticketDetail(ticket.id);
     if (!fresh || fresh.status === "merged") return;
-    await stallTicket(projectId, fresh, ceilingReason(fresh, pull, red, fresh.attempts, logs), { blocked: true, stalledIn: "in_review" });
+    // A green re-run, or green CI on the base brought in, merges it from
+    // react(): an approved head with green CI merges whatever the card says.
+    const retry = await retryBeforeStopping(projectId, fresh, client, pull);
+    if (retry === "updating" || retry === "rerun") return;
+    await stallTicket(projectId, fresh, ceilingReason(fresh, pull, red, fresh.attempts, logs, retry === "spent"), { blocked: true, stalledIn: "in_review" });
     return;
   }
   if (red.length > 0) {
@@ -2191,7 +2288,7 @@ export async function sendBack(
  * claim-or-queue as a send-back, so it waits while they are held and is
  * reviewed again with them (see reviewWithFiles) once they are free.
  */
-async function waitForFiles(projectId: string, ticket: TicketDetail, files: string[]): Promise<void> {
+export async function waitForFiles(projectId: string, ticket: TicketDetail, files: string[]): Promise<void> {
   const requested = normalizeScope(files);
   const repo = repository();
   await repo.updateTicket(ticket.id, { scopeRequest: requested });

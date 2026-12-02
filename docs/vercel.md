@@ -13,9 +13,9 @@ this page.
 
 ## How a deploy happens
 
-**By hand, and only when you ask.** CI's `deploy` job runs on a manual
-dispatch — **Actions → CI → Run workflow**, with `main` selected — and only
-after `lint`, `typecheck`, `test` and `build` have passed. A merge runs the
+**By hand, and only when you ask.** The Deploy workflow runs on a manual
+dispatch — **Actions → Deploy → Run workflow**, with `main` selected — and
+ships only after every CI check has passed on that commit. A merge runs the
 checks and ships nothing.
 
 That is deliberate. Deploying on every merge meant a host that was paused — or

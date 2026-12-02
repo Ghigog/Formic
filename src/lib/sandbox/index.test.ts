@@ -7,11 +7,12 @@ import {
   disposeSandboxes,
   newBranchName,
   sandboxProvider,
+  setSpawnRetryDelay,
   spawnSandbox,
   withSandbox,
 } from "./index";
 import { LocalSandboxProvider } from "./local";
-import { resetEnvCache } from "@/lib/secrets/env";
+import { MissingCredentialError, resetEnvCache } from "@/lib/secrets/env";
 import { publish } from "@/lib/events/bus";
 
 vi.mock("@/lib/events/bus", () => ({ publish: vi.fn() }));
@@ -119,6 +120,22 @@ describe("sandbox registry", () => {
     expect(activeSandboxCount()).toBe(0);
     await expect(withSandbox("p1", opts, async () => 42)).resolves.toBe(42);
     expect(activeSandboxCount()).toBe(0);
+  });
+
+  it("tries a sandbox that would not start once more before giving up, but not a missing key", async () => {
+    useLocal();
+    setSpawnRetryDelay(0);
+    const spawn = vi.spyOn(fakes.Local.prototype, "spawn");
+    spawn.mockRejectedValueOnce(new Error("Could not clone acme/app: Connection reset"));
+    const handle = await spawnSandbox("p1", opts);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    await handle.dispose();
+
+    spawn.mockClear();
+    spawn.mockRejectedValueOnce(new MissingCredentialError("E2B_API_KEY", "The E2B sandbox provider"));
+    await expect(spawnSandbox("p1", opts)).rejects.toBeInstanceOf(MissingCredentialError);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    spawn.mockRestore();
   });
 
   it("disposeSandboxes returns 0 for no ids without announcing", async () => {

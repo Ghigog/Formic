@@ -213,8 +213,11 @@ model Project {
   goldenBellsUsed            Int       @default(0)
   /// Whether a golden bell is armed and will ring on the next chance.
   goldenBellArmed            Boolean   @default(false)
-  /// The most Coder Agents this board runs at once, scouts included. Null
-  /// (the default) is no cap: only file reservations hold work back.
+  /// How the colony is capped: "auto" (the default: min(8, level + 1), growing
+  /// with the board's level), "manual" (colonySize) or "off" (no cap).
+  colonyMode                 String    @default("auto")
+  /// The most Coder Agents this board runs at once, scouts included, in
+  /// "manual" mode. Null in the other modes.
   colonySize                 Int?
   /// Slots of colonySize kept for urgent work (bugs, tickets back from
   /// review). The board's level sets the least it may be (docs/colony.md).
@@ -325,6 +328,7 @@ model Epic {
 
   tickets    Ticket[]
   runs       AgentRun[]
+  columnEntries EpicColumnEntry[]
   /// The Epics this one waits for, and the Epics that wait for it.
   waitsFor   EpicDependency[] @relation("waiting")
   waitedOnBy EpicDependency[] @relation("waitedOn")
@@ -506,6 +510,22 @@ model TicketColumnEntry {
   @@map("ticket_column_entry")
 }
 
+/// Every column an Epic has been in, as TicketColumnEntry does for tickets.
+/// Written when a write changes the column; synthetic entries stand in for
+/// history from before this was recorded.
+model EpicColumnEntry {
+  id        String    @id @default(cuid())
+  epicId    String
+  epic      Epic      @relation(fields: [epicId], references: [id], onDelete: Cascade)
+  column    ColumnId
+  enteredAt DateTime  @default(now())
+  exitedAt  DateTime?
+  synthetic Boolean   @default(false)
+
+  @@index([epicId])
+  @@map("epic_column_entry")
+}
+
 /// A change made to a ticket after it was planned: its points, its text, or
 /// a split into more tickets.
 model TicketChange {
@@ -583,7 +603,7 @@ model AgentRun {
 /// Webhook deliveries already handled, keyed on the delivery id and on
 /// (pull request, head sha, check). GitHub delivers at least once and out of
 /// order, so this table is what stops a redelivery becoming a second fix
-/// commit. See docs/tasks/PROT-07-reviewer-agent.md.
+/// commit.
 model WebhookDelivery {
   key        String   @id
   receivedAt DateTime @default(now())

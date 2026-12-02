@@ -14,8 +14,9 @@ export function QueenPanel({ card, onChanged }: { card: BoardCard; onChanged: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const shown = card.kind === "ticket" && columnFor(card.status, card.stalledIn) === "todo";
+  const canAdd = card.kind === "ticket" && columnFor(card.status, card.stalledIn) === "todo";
   const hasQueen = !!card.queen;
+  const shown = canAdd || hasQueen;
 
   useEffect(() => {
     if (!shown || hasQueen) return;
@@ -59,7 +60,11 @@ export function QueenPanel({ card, onChanged }: { card: BoardCard; onChanged: ()
         type="button"
         disabled={busy || (!hasQueen && (unspent === null || none))}
         onClick={() => void send(hasQueen ? "DELETE" : "POST")}
-        className="bg-ink text-bg rounded px-2.5 py-1 font-medium disabled:opacity-50"
+        className={
+          hasQueen
+            ? "border-line bg-card rounded border px-2.5 py-1 font-medium whitespace-nowrap disabled:opacity-50"
+            : "bg-ink text-bg rounded px-2.5 py-1 font-medium disabled:opacity-50"
+        }
       >
         {hasQueen ? "Remove Queen" : "Add Queen"}
       </button>

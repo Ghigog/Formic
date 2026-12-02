@@ -29,6 +29,7 @@ import type { ColumnId } from "@/lib/domain/status";
 import type { Account } from "./account-menu";
 import type { AssistantControls } from "./assistant";
 import { ColonyProvider, useColony } from "@/components/colony/colony";
+import { KPI_OPEN_TICKET_EVENT, type KpiOpenTicketDetail } from "@/components/colony/kpi-charts";
 import {
   LazyColonyTimeline,
   LazyColonyToast,
@@ -181,7 +182,16 @@ export function BoardShell({
   const runner = useRunnerSetup(subscribe);
   const [dialog, setDialog] = useState<{ column: CaptureColumn } | null>(null);
   const [openEpicId, setOpenEpicId] = useState<string | null>(null);
+  // The open Epic's state on the board: when it changes, the drawer looks again.
+  const openEpic = cards.find((c) => c.id === openEpicId);
+  const listedAs = openEpic ? `${openEpic.status}|${openEpic.blockedReason ?? ""}|${openEpic.workingSince ?? ""}` : undefined;
   const [openTicketId, setOpenTicketId] = useState<string | null>(null);
+  // A ticket chosen from a KPI chart's list (the Timeline has already closed).
+  useEffect(() => {
+    const onOpen = (e: Event) => setOpenTicketId((e as CustomEvent<KpiOpenTicketDetail>).detail.ticketId);
+    window.addEventListener(KPI_OPEN_TICKET_EVENT, onOpen);
+    return () => window.removeEventListener(KPI_OPEN_TICKET_EVENT, onOpen);
+  }, []);
   /** The agent editor: which column it was opened from, and what it edits. */
   const [editing, setEditing] = useState<{
     column: ColumnId | "assistant";
@@ -387,6 +397,7 @@ export function BoardShell({
           setOpenTicketId(ticketId);
         }}
         streamingPrd={openEpicId ? prdStreams[openEpicId] : undefined}
+        listedAs={listedAs}
         onChanged={() => void refetch().catch(() => {})}
       />
 

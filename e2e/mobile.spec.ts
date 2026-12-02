@@ -86,15 +86,16 @@ test("a card's arrow moves the card it names", async ({ page }) => {
 
   await arrow.click();
 
-  // One column renders at a time here, so the card leaves the DOM when it
-  // moves. Follow it to the tab it landed on, as a user does.
+  // One column renders at a time here, so the card leaves the DOM when the
+  // move commits (after its slide-out). Once it is gone from Backlog the move
+  // has landed, so follow it by tapping the To Do tab: the swipe gesture is
+  // covered by its own tests, and a synthetic swipe here only adds flake.
   await expect(card(page, cardId)).toHaveCount(0);
-  await swipe(page, -150);
+  await page.getByRole("button", { name: /^To Do\b/ }).click();
   await expect(card(page, cardId)).toBeVisible();
 
-  // Put the board back.
+  // Put the board back. moveViaApi reloads onto the default Backlog tab.
   await moveViaApi(page, cardId, ["To Do", "Backlog"]);
-  await swipe(page, 150);
   expect(await columnOf(page, cardId)).toBe("Backlog");
 });
 
@@ -135,9 +136,9 @@ test("the colony bar stays pinned to the bottom of the phone screen", async ({
 test("the sentinel Re-audit label stays on one line at 390px", async ({
   page,
 }) => {
-  // Calibrating and auditing can each take up to 15s on a slow runner, which
-  // leaves too little of the default 30s for the check itself.
-  test.setTimeout(60_000);
+  // Calibrating and auditing can each be slow on a loaded runner (an audit
+  // missed 15s), which leaves too little of the default 30s for the check.
+  test.setTimeout(150_000);
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole("button", { name: /audit grade/i }).click();
   const card = page
@@ -159,14 +160,14 @@ test("the sentinel Re-audit label stays on one line at 390px", async ({
     await card.getByRole("button", { name: "Calibrate" }).click();
     await expect(
       card.getByRole("button", { name: "Audit", exact: true }),
-    ).toBeVisible({ timeout: 15_000 });
+    ).toBeVisible({ timeout: 45_000 });
   }
   if (
     await card.getByRole("button", { name: "Audit", exact: true }).isVisible()
   ) {
     await card.getByRole("button", { name: "Audit", exact: true }).click();
   }
-  await expect(card).toHaveAccessibleName(/4 of 5 stars/, { timeout: 15_000 });
+  await expect(card).toHaveAccessibleName(/4 of 5 stars/, { timeout: 60_000 });
   await card.click();
 
   const button = page
@@ -184,6 +185,25 @@ test("the sentinel Re-audit label stays on one line at 390px", async ({
   expect(lineHeight).toBeGreaterThan(0);
   expect(label).toBeLessThanOrEqual(lineHeight + 1);
 });
+
+/** The release coin is inside the viewport and not under either finger. */
+async function expectHintClearOfFingers(
+  page: import("@playwright/test").Page,
+  points: Array<{ x: number; y: number }>,
+) {
+  const box = await page.getByTestId("swap-hint").boundingBox();
+  const view = page.viewportSize()!;
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(view.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(view.height);
+  for (const p of points) {
+    const over =
+      p.x >= box!.x && p.x <= box!.x + box!.width && p.y >= box!.y && p.y <= box!.y + box!.height;
+    expect(over).toBe(false);
+  }
+}
 
 test("a two-finger swipe digs through the earth to another board", async ({
   page,
@@ -207,7 +227,7 @@ test("a two-finger swipe digs through the earth to another board", async ({
         .getAttribute("aria-label")) ?? ""
     )
       .replace(/^Project: /, "")
-      .replace(/\. Choose another project$/, "");
+      .replace(/\. Choose another project.*$/, "");
   const order = (
     (await (await page.request.get("/api/projects")).json()) as {
       projects: Array<{ name: string }>;
@@ -246,6 +266,8 @@ test("a two-finger swipe digs through the earth to another board", async ({
   }).toPass({ timeout: 20_000 });
   await expect(page.getByTestId("dig-band")).toBeVisible();
   await expect(page.getByTestId("swap-hint")).toBeVisible();
+  await expect(page.getByTestId("swap-hint-line")).toBeVisible();
+  await expectHintClearOfFingers(page, fingers(to));
   await cdp.send("Input.dispatchTouchEvent", {
     type: "touchEnd",
     touchPoints: [],
@@ -337,7 +359,7 @@ test("at 390px a PM draft stays with its board across a swipe, with no flash of 
         .getAttribute("aria-label")) ?? ""
     )
       .replace(/^Project: /, "")
-      .replace(/\. Choose another project$/, "");
+      .replace(/\. Choose another project.*$/, "");
   const original = await shown();
   const order = (
     (await (await page.request.get("/api/projects")).json()) as {
@@ -367,7 +389,7 @@ test("at 390px a PM draft stays with its board across a swipe, with no flash of 
           ?.getAttribute("aria-label") ?? ""
       )
         .replace(/^Project: /, "")
-        .replace(/\. Choose another project$/, "");
+        .replace(/\. Choose another project.*$/, "");
     const first = label();
     const tick = () => {
       if (!on) return;

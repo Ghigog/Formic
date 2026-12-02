@@ -87,6 +87,19 @@ describe("questionPrompt", () => {
     expect(text).toContain("Should the reduced-motion fix cover components too");
     expect(text).toContain("answer_question (own: true)");
   });
+
+  it("leaves the PM's prompt as it was when no mockup is on offer", () => {
+    const text = questionPrompt({ key: "EPIC-9", title: "Motion" }, REASON);
+    expect(text).not.toContain("mockup");
+  });
+
+  it("forbids accepting or declining an offered mockup and allows answering only from the person's words", () => {
+    const offered = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", mockupOffer: true }]);
+    const text = questionPrompt({ key: "EPIC-9", title: "Motion" }, offered);
+    expect(text).toContain("Never accept or decline that offer");
+    expect(text).toContain("only when the person's own words settle it");
+    expect(text).toContain("repeat that a mockup is on offer");
+  });
 });
 
 describe("the PM on call", () => {

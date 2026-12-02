@@ -236,6 +236,7 @@ describe("the PM session, end to end", () => {
       reply: null,
       failure: "Claude Code stopped with an error: You've hit your session limit · resets 7:40pm (UTC)",
       changeSha: null,
+      limited: { until: new Date(Date.now() + 3_600_000) },
     });
 
     expect(dispatched).toHaveLength(2);
@@ -266,6 +267,7 @@ describe("the PM session, end to end", () => {
       reply: null,
       failure: "Claude Code stopped with an error: You've hit your session limit · resets 7:40pm (UTC)",
       changeSha: null,
+      limited: { until: new Date(Date.now() + 3_600_000) },
     });
 
     const limited = vi.mocked(publish).mock.calls.map(([, event]) => event).filter((e) => e.type === "agent.limited");
@@ -273,6 +275,20 @@ describe("the PM session, end to end", () => {
     expect(new Set(limited.map((e) => e.until)).size).toBe(1);
     expect((await repository().presetForRun(other.id))?.preset.limitedUntil).toBeNull();
     claude.agent.presetId = "preset-1";
+  });
+
+  it("does not rest the PM on a limit line its Claude Code never reported", async () => {
+    const second = await ask("Hello");
+    const turn = dispatched[0]!;
+    await get(turn.session);
+    const { finishSessionAnswer } = await import("@/lib/assistant/turn");
+    await finishSessionAnswer(board, second, turn.job, {
+      reply: null,
+      failure: "Claude Code stopped with an error: You've hit your session limit · resets 7:40pm (UTC)",
+      changeSha: null,
+    });
+    expect((await repository().assistantMessage(second))?.content).not.toContain("out of Claude usage");
+    expect((await repository().presetForRun("preset-1"))?.preset.limitedUntil ?? null).toBeNull();
   });
 
   it("does not start a turn that ran out of time again", async () => {

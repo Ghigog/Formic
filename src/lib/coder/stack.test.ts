@@ -225,6 +225,67 @@ describe("stacked pull requests", () => {
     expect(after.branchName).toBeNull();
   });
 
+  describe("tickets on the same files, with no dependency between them", () => {
+    async function pair() {
+      const repo = repository();
+      const epic = await repo.createEpic({ projectId: PROJECT, title: "KPIs", rawRequest: "k", position: 1 });
+      const made = await repo.createTickets([
+        { epicId: epic.id, key: "T-1", title: "Tiles", description: "t", acceptanceCriteria: ["a"], fileScope: ["src/kpi"], size: "S", position: 1, dependsOnKeys: [] },
+        { epicId: epic.id, key: "T-2", title: "Charts", description: "c", acceptanceCriteria: ["b"], fileScope: ["src/kpi"], size: "S", position: 2, dependsOnKeys: [] },
+      ]);
+      return { first: made.find((t) => t.key === "T-1")!, second: made.find((t) => t.key === "T-2")! };
+    }
+
+    it("builds the second on the first's open pull request when it changes files the second works in", async () => {
+      // Beside it, from the base, the second would conflict with the first's
+      // change the moment that merged: EPIC-293's kpi files, twice.
+      const repo = repository();
+      const from = recordCheckouts();
+      const { first, second } = await pair();
+      await runCoderAgent(PROJECT, first.id);
+      const one = (await repo.ticketDetail(first.id))!;
+      expect(one.status).toBe("review");
+      MockVcsClient.stage(one.branchName!, ["src/kpi/tiles.ts"], "T-1: tiles");
+
+      await runCoderAgent(PROJECT, second.id);
+
+      const two = (await repo.ticketDetail(second.id))!;
+      expect((await repo.cardById(second.id))!.dependsOn).toEqual([first.id]);
+      expect(two.stackedOn).toBe(one.branchName);
+      expect(from).toContain(`${one.branchName} -> ${two.branchName}`);
+      const chat = (await repo.cardChatMessages(second.id)).messages.map((m) => m.content).join("\n");
+      expect(chat).toContain("changes files T-2 works in (src/kpi/tiles.ts)");
+    });
+
+    it("starts beside an open pull request that changes none of its files", async () => {
+      const repo = repository();
+      recordCheckouts();
+      const { first, second } = await pair();
+      await runCoderAgent(PROJECT, first.id);
+      const one = (await repo.ticketDetail(first.id))!;
+      MockVcsClient.stage(one.branchName!, ["src/other/elsewhere.ts"], "T-1: elsewhere");
+
+      await runCoderAgent(PROJECT, second.id);
+
+      expect((await repo.cardById(second.id))!.dependsOn).toEqual([]);
+      expect((await repo.ticketDetail(second.id))!.stackedOn).toBeNull();
+    });
+
+    it("does not build on an open pull request that conflicts with the merge target", async () => {
+      const repo = repository();
+      recordCheckouts();
+      const { first, second } = await pair();
+      await runCoderAgent(PROJECT, first.id);
+      const one = (await repo.ticketDetail(first.id))!;
+      MockVcsClient.stage(one.branchName!, ["src/kpi/tiles.ts"], "T-1: tiles");
+      MockVcsClient.setPull(one.prNumber!, { mergeable: false });
+
+      await runCoderAgent(PROJECT, second.id);
+
+      expect((await repo.cardById(second.id))!.dependsOn).toEqual([]);
+    });
+  });
+
   describe("restacking onto the merge target", () => {
     /** A sandbox whose git is scripted: records commands, fails the rebase on demand. */
     function fakeSandbox(opts: { conflict: boolean }) {

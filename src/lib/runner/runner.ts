@@ -14,10 +14,13 @@ import {
   existingTicketsFor,
   stallDraftingTicket,
   stallEpic,
+  showMockup,
+  mockupRequestFor,
   startRun,
   type RunHandle,
 } from "@/lib/agents/pipeline";
 import { cliAgentFor, markKeyLimited, type CliAgent } from "@/lib/agents/presets";
+import { workedOn } from "@/lib/agents/limit-lift";
 import { ATTEMPT_DEFAULTS, type Budget } from "@/lib/budget/budget-for";
 import { attemptsFor } from "@/lib/budget/in-process";
 import { diagnose, finalMessage, lastWords } from "@/lib/agents/limits";
@@ -39,7 +42,9 @@ import {
   FOLLOW_UP_RULE,
   RUBRIC_FIX_RULE,
   PRODUCT_BRIEF,
+  REVIEWER_BLOCKED_RULE,
   REVIEWER_BRIEF,
+  SHARED_CODE_RULE,
   REVIEWER_AUDIT_RULE,
   REVIEWER_PROOF_RULE,
   REVIEWER_FOLLOW_UP_RULE,
@@ -56,6 +61,8 @@ import {
 } from "@/lib/agents/prompts";
 import type { DraftTicket, ReviewTask, Usage } from "@/lib/agents/ports";
 import type { Origin } from "@/lib/agents/origin";
+import type { Mockup } from "@/lib/domain/mockup";
+import { withMockupRule, type MockupRequest } from "@/lib/agents/prompts";
 import { MAX_QUESTIONS, questionReason, questionsFromSummary, type AgentQuestion } from "@/lib/domain/question";
 import type { AttachmentSummary } from "@/lib/domain/entities";
 import { handoffFromSummary, withoutHandoff } from "@/lib/agents/handoff";
@@ -166,8 +173,9 @@ const MAX_REPORT = 20_000;
 const cliRules = (mode: CodeMode) => `Rules that are enforced, not advisory:
 - ${PLAN_FIRST_RULE}
 - ${CHECKPOINT_RULE}
-- ${mode === "implement" ? `${CODER_DESIGN_RULE}\n- ${CODER_SCOPE_RULE}\n- ${FOLLOW_UP_RULE}` : `${REVIEWER_SCOPE_RULE}\n- ${REVIEWER_FOLLOW_UP_RULE}`} Put follow-ups in the summary as a "Follow-ups:" section, one "- [needed] Title (N pt): what and why" or "- [nice to have] Title (N pt): what and why" per line, before the plan.\n- ${RUBRIC_FIX_RULE} Put them in the summary as a "Rubric fixes:" section, one "- Collum 5b: what is wrong -> the change you suggest" per line.${mode === "implement" ? "" : `\n- ${REVIEWER_PROOF_RULE}\n- ${REVIEWER_AUDIT_RULE}`}
+- ${mode === "implement" ? `${CODER_DESIGN_RULE}\n- ${CODER_SCOPE_RULE}\n- ${FOLLOW_UP_RULE}` : `${REVIEWER_SCOPE_RULE}\n- ${REVIEWER_FOLLOW_UP_RULE}`} Put follow-ups in the summary as a "Follow-ups:" section, one "- [needed] Title (N pt): what and why" or "- [nice to have] Title (N pt): what and why" per line, before the plan.\n- ${RUBRIC_FIX_RULE} Put them in the summary as a "Rubric fixes:" section, one "- Collum 5b: what is wrong -> the change you suggest" per line.${mode === "implement" ? "" : `\n- ${REVIEWER_PROOF_RULE}\n- ${REVIEWER_AUDIT_RULE}\n- ${REVIEWER_BLOCKED_RULE}`}
 - Match the surrounding code. Read neighbouring files before you write.
+- ${SHARED_CODE_RULE}
 - ${CHECKS_RULE}
 - ${DISPLAY_RULE}
 - ${VERIFY_RULE}
@@ -252,7 +260,7 @@ export type RunnerState =
 
 /** What a card or the setup dialog says when serverBehind holds. */
 export const SERVER_BEHIND_REASON =
-  "This repository has a newer Formic agent workflow than the Formic server running it. Deploy Formic from main (Actions → CI → Run workflow), then try again.";
+  "This repository has a newer Formic agent workflow than the Formic server running it. Deploy Formic from main (Actions → Deploy → Run workflow), then try again.";
 
 /**
  * Whether the base branch changed the workflow after the commit this server
@@ -432,6 +440,8 @@ export async function whyItFailed(
   client: VcsClient,
   result: RunnerResult,
   presetId: string | null,
+  /** Told when the run stopped on a usage limit, with when it resets if known. */
+  onLimit?: (until: Date | null) => void,
 ): Promise<string> {
   const log = result.url ? `Log: ${result.url}` : "";
   if (result.conclusion === "cancelled") {
@@ -446,11 +456,10 @@ export async function whyItFailed(
 
   const repo = repository();
   const found = presetId ? await repo.presetForRun(presetId) : null;
-  const label = found
-    ? (providerInfo(found.preset.provider)?.label ?? "The agent").split(" (")[0]!
-    : "The agent";
+  const info = found ? providerInfo(found.preset.provider) : undefined;
+  const label = (info?.label ?? "The agent").split(" (")[0]!;
 
-  const diagnosis = diagnose(text, label);
+  const diagnosis = diagnose(text, label, { reportsLimits: info?.cli === "claude" });
   if (!diagnosis) {
     const last = lastWords(text);
     if (last === NO_CHANGES_ECHO) {
@@ -466,6 +475,7 @@ export async function whyItFailed(
         )
       : plain;
   }
+  if (diagnosis.kind === "limit") onLimit?.(diagnosis.until);
   if (diagnosis.kind === "limit" && diagnosis.until && found) {
     const marked = await markKeyLimited(found.preset.id, { until: diagnosis.until, note: diagnosis.message });
     for (const presetId of marked) {
@@ -978,6 +988,12 @@ async function stageAttempts(mode: AnswerMode, ownerId: string | null): Promise<
   return mode === "architect" ? attemptsFor(ownerId, "decomposition") : ANSWER_STAGE[mode].attempts;
 }
 
+/** A CLI agent has the checkout, so a mockup request needs only the rule, not the design document. */
+async function cliMockupRequest(projectId: string, epicId: string): Promise<MockupRequest | undefined> {
+  const request = await mockupRequestFor(projectId, epicId);
+  return request && { designDoc: null };
+}
+
 /** The prompt for a planning stage, built from the Epic as it is now. */
 async function answerPrompt(
   projectId: string,
@@ -993,7 +1009,7 @@ async function answerPrompt(
   if (mode === "product") {
     const attachments = attachmentsPrompt(await repo.attachmentsFor({ epicId }));
     return [
-      withProductConventions(agent.brief ?? PRODUCT_BRIEF),
+      withProductConventions(withMockupRule(agent.brief ?? PRODUCT_BRIEF, await cliMockupRequest(projectId, epicId))),
       "",
       ANSWER_RULES,
       jsonShape(productOutput),
@@ -1012,7 +1028,7 @@ async function answerPrompt(
     const existing = instructions.length ? await existingTicketsFor(epicId) : [];
     const attachments = attachmentsPrompt(await repo.attachmentsFor({ epicId }));
     return [
-      withPlanningConventions(agent.brief ?? ARCHITECT_BRIEF),
+      withPlanningConventions(withMockupRule(agent.brief ?? ARCHITECT_BRIEF, await cliMockupRequest(projectId, epicId))),
       "",
       ANSWER_RULES,
       jsonShape(decompositionSchema),
@@ -1241,7 +1257,7 @@ function checkDraft(text: string): Checked<DraftTicket> {
   };
 }
 
-function checkTickets(text: string): Checked<{ tickets: DraftTicket[]; questions: AgentQuestion[] }> {
+function checkTickets(text: string): Checked<{ tickets: DraftTicket[]; questions: AgentQuestion[]; mockup?: Mockup }> {
   const raw = readJson(text);
   if (raw === null) {
     return { ok: false, correction: "That was not a JSON object. Answer with only the JSON object." };
@@ -1323,11 +1339,14 @@ async function completeCliAnswer(
             reason: value.reason,
             ticket: toDraftTicket(value.ticket),
           })
-        : applyPrd(projectId, epicId, value.prd, false, value.questions.slice(0, MAX_QUESTIONS), value.title);
+        : applyPrd(projectId, epicId, value.prd, false, value.questions.slice(0, MAX_QUESTIONS), value.title, value.mockup);
     }
     checked = product;
   } else if (result.mode === "architect") {
     const tickets = checkTickets(answer);
+    if (tickets.ok && tickets.value.mockup) {
+      return showMockup(projectId, epicId, tickets.value.mockup, "The Architect Agent", tickets.value.questions, { stalledIn: "todo", stage: 3 });
+    }
     if (tickets.ok && tickets.value.questions.length > 0) {
       return stallEpic(projectId, epicId, questionReason("The Architect Agent", tickets.value.questions), {
         blocked: true,
@@ -1710,9 +1729,9 @@ export async function collectCliRuns(projectId: string, options: { now?: boolean
 
   const project = await projectFor(projectId);
   const creds = await credentialsForProject(project);
-  const runs = await vcs(project.repoFullName, creds.repoToken)
-    .recentRuns(RUNNER_WORKFLOW_FILE)
-    .catch(() => []);
+  // A failed lookup reaches the caller's log: swallowed, a late webhook
+  // left cards waiting an hour with no trace of why.
+  const runs = await vcs(project.repoFullName, creds.repoToken).recentRuns(RUNNER_WORKFLOW_FILE);
   for (const run of runs) {
     const parsed = parseRunTitle(run.title);
     if (!parsed || !waiting.has(parsed.job) || run.status !== "completed") continue;
@@ -1766,11 +1785,9 @@ async function completeCliAsk(projectId: string, result: RunnerResult): Promise<
     const { finishSessionAnswer } = await import("@/lib/assistant/turn");
     if (result.conclusion !== "success") {
       await cleanUp();
-      await finishSessionAnswer(projectId, message.id, result.job, {
-        reply: null,
-        failure: await whyItFailed(projectId, client, result, message.runnerAgent),
-        changeSha: null,
-      });
+      let limited: { until: Date | null } | undefined;
+      const failure = await whyItFailed(projectId, client, result, message.runnerAgent, (until) => (limited = { until }));
+      await finishSessionAnswer(projectId, message.id, result.job, { reply: null, failure, changeSha: null, limited });
       return;
     }
     const reply = await client.readFile(ANSWER_PATH, staging).catch(() => null);
@@ -1898,6 +1915,8 @@ async function takeCliRun(projectId: string, result: RunnerResult): Promise<void
     await stop(await whyItFailed(projectId, client, result, ticket.runnerAgent), false);
     return;
   }
+  // The agent ran to the end on its model: its account has usage.
+  await workedOn(projectId, ticket.runnerAgent);
 
   const branch = ticket.branchName!;
   // A new ticket started from the branch it merges into, or the branch it is
@@ -2003,6 +2022,24 @@ async function takeCliRun(projectId: string, result: RunnerResult): Promise<void
       await cleanUp();
       await askForScope(projectId, ticket, violations, { kept: keep });
       return;
+    }
+    // A review's fix is held to the same rule as the Coder's work, and as a
+    // review run in a sandbox (review/pipeline.ts): files nothing running is
+    // using join the scope; files a running ticket holds mean nothing is
+    // pushed, and the review runs again with them once they are free. It
+    // used to stop the card ("Out of scope … Nothing was pushed") for a need
+    // the same ticket's Coder had been allowed.
+    // A merge resolution is still refused for files neither side brought:
+    // a resolution has no business there, whoever holds them.
+    if (violations.length > 0 && result.mode === "fix" && !merged) {
+      if (await widenScope(projectId, ticket, violations)) {
+        violations = [];
+      } else {
+        await cleanUp();
+        const { waitForFiles } = await import("@/lib/review/pipeline");
+        await waitForFiles(projectId, ticket, violations);
+        return;
+      }
     }
     if (violations.length > 0) {
       await stop(

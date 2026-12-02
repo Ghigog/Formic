@@ -33,9 +33,8 @@ import {
   scopedWorkspace,
 } from "@/lib/sandbox/workspace";
 import { MockVcsClient, type VcsClient, resetVcs, setVcs } from "@/lib/vcs";
-import { applyCardAction } from "@/lib/agents/card-actions";
 import { publish } from "@/lib/events/bus";
-import { noteTexts } from "./notes";
+import { addNote, noteTexts } from "./notes";
 import { resetEnvCache } from "@/lib/secrets/env";
 import {
   MockArchitectAgent,
@@ -182,6 +181,11 @@ async function seedTicket(options?: {
     },
   ]);
   return (await repo.ticketDetail(ticket!.id))!;
+}
+
+/** The head of a mock pull request now. */
+async function vcsHead(number: number): Promise<string> {
+  return (await new MockVcsClient(REPO).pullRequest(number)).headSha;
 }
 
 /** Waits for detached work (launch()) to reach a state, or gives up loudly. */
@@ -674,11 +678,38 @@ describe("the Reviewer Agent pipeline", () => {
     expect(brief).toContain("- def5678 T-1: validate input");
   });
 
-  it("parks a conflict for a person once the Reviewer Agent is out of goes", async () => {
+  it("rebuilds a conflict the Reviewer Agent is out of goes on, on the current code, rather than park it", async () => {
     const reviewer = new StubReviewer();
     useAgents(new StubCoder(writesInScope()), reviewer);
     const ticket = await seedTicket();
     const pull = await openPullRequestFor(ticket, true);
+    const oldBranch = (await repository().ticketDetail(ticket.id))!.branchName;
+    await repository().updateTicket(ticket.id, { attempts: ATTEMPT_DEFAULTS.review });
+    MockVcsClient.setPull(pull.number, { mergeable: false });
+
+    await reviewPullRequest(PROJECT, pull.number, pull.headSha);
+
+    // Not parked: the old pull request is closed, its branch kept, and the
+    // Coder builds the change again from the current code, on a new one.
+    expect(reviewer.reviews).toHaveLength(0);
+    expect((await new MockVcsClient(REPO).pullRequest(pull.number)).state).toBe("closed");
+    await until(async () => {
+      const t = (await repository().ticketDetail(ticket.id))!;
+      return t.prNumber !== null && t.prNumber !== pull.number;
+    }, "the rebuilt pull request");
+    const rebuilt = (await repository().ticketDetail(ticket.id))!;
+    expect(rebuilt.status).not.toBe("blocked");
+    expect(rebuilt.branchName).not.toBe(oldBranch);
+    expect((await noteTexts(PROJECT, ticket.id)).some((n) => n.includes(`on the branch ${oldBranch}`))).toBe(true);
+
+  });
+
+  it("parks a conflict for the person, asking which change should win, when the ticket was already rebuilt once", async () => {
+    const reviewer = new StubReviewer();
+    useAgents(new StubCoder(writesInScope()), reviewer);
+    const ticket = await seedTicket();
+    const pull = await openPullRequestFor(ticket, true);
+    await addNote(PROJECT, ticket.id, "Rebuilt on the current code after a conflict the review could not resolve. The previous attempt is pull request #1.");
     await repository().updateTicket(ticket.id, { attempts: ATTEMPT_DEFAULTS.review });
     MockVcsClient.setPull(pull.number, { mergeable: false });
 
@@ -688,7 +719,9 @@ describe("the Reviewer Agent pipeline", () => {
     expect(reviewer.reviews).toHaveLength(0);
     expect(after.status).toBe("blocked");
     expect(after.stalledIn).toBe("in_review");
-    expect(after.blockedReason).toContain(`#${pull.number} conflicts with formic/integration`);
+    expect(after.blockedReason).toContain(`#${pull.number} conflicts with`);
+    expect(after.blockedReason).toContain("which should win");
+    expect((await new MockVcsClient(REPO).pullRequest(pull.number)).state).toBe("open");
   });
 
   it("brings the base in through GitHub when the sandbox cannot fetch it", async () => {
@@ -857,7 +890,7 @@ describe("the Reviewer Agent pipeline", () => {
     expect(after.reviewedSha).toBe(pull.headSha);
   });
 
-  it("hands the reviewer red CI, and stops when it has no fix", async () => {
+  it("hands the reviewer red CI, and sends it back to the Coder with the failure when the review has no fix", async () => {
     const reviewer = new StubReviewer();
     useAgents(new StubCoder(writesInScope()), reviewer);
     const ticket = await seedTicket();
@@ -867,8 +900,23 @@ describe("the Reviewer Agent pipeline", () => {
 
     expect(reviewer.reviews[0]!.checks.map((c) => c.name)).toEqual(["ci / test"]);
     const after = (await repository().ticketDetail(ticket.id))!;
-    expect(after.status).toBe("blocked");
-    expect(after.blockedReason).toContain("had no fix");
+    // Not stopped for the person: the Coder takes it on the same pull request.
+    expect(after.status).not.toBe("blocked");
+    expect(after.blockedReason ?? "").not.toContain("Close the pull request");
+    expect((await noteTexts(PROJECT, ticket.id)).some((n) => n.includes("the review found no fix") && n.includes("ci / test"))).toBe(true);
+  });
+
+  it("brings main in rather than stop, when red CI has no fix and the branch is behind main", async () => {
+    useAgents(new StubCoder(writesInScope()), new StubReviewer());
+    const ticket = await seedTicket();
+    const pull = await openPullRequestFor(ticket, false);
+    MockVcsClient.behindBase(pull.number);
+
+    await reviewPullRequest(PROJECT, pull.number, pull.headSha);
+
+    await until(async () => (await repository().ticketDetail(ticket.id))!.status !== "blocked" &&
+      (await vcsHead(pull.number)) !== pull.headSha, "main brought in");
+    expect((await repository().ticketDetail(ticket.id))!.blockedReason ?? "").not.toContain("had no fix");
   });
 
   it("has the reviewer fix CI that went red while it approved the diff", async () => {
@@ -1098,74 +1146,32 @@ describe("work that needs files outside the ticket's scope", () => {
     expect(chat.at(-1)!.content).toContain("src/app/page.tsx");
   });
 
-  it("keeps the work, moves the ticket back to To Do and asks in its chat", async () => {
+  it("keeps the work, takes the files into its scope and queues, without asking", async () => {
     useAgents(new StubCoder(writesOutside), new StubReviewer());
     const after = await asked();
 
-    expect(after.status).toBe("blocked");
-    expect(after.stalledIn).toBe("todo");
+    expect(after.status).toBe("queued");
+    expect(after.fileScope).toEqual(["src/app/page.tsx", "src/lib/feature"]);
     expect(after.scopeRequest).toEqual(["src/app/page.tsx"]);
-    expect(after.blockedReason).toContain("src/app/page.tsx");
+    expect(after.blockedReason).toContain("T-9");
     expect(after.prNumber).toBeNull();
     const chat = (await repository().cardChatMessages(after.id)).messages;
     expect(chat.at(-1)).toMatchObject({ role: "assistant" });
     expect(chat.at(-1)!.content).toContain("src/app/page.tsx");
+    expect(chat.at(-1)!.content).not.toMatch(/say yes/i);
   });
 
-  it("carries the kept work on to a pull request once the person allows it", async () => {
-    const coder = new StubCoder(writesOutside);
-    useAgents(coder, new StubReviewer());
-    const ticket = await asked();
-
-    const said = await applyCardAction(PROJECT, "ticket", ticket.id, { type: "widen_scope", allow: true });
-    expect(said).toContain("src/app/page.tsx");
-
-    await until(
-      async () => !!(await repository().ticketDetail(ticket.id))?.prNumber,
-      "the kept work's pull request",
-    );
-    const after = (await repository().ticketDetail(ticket.id))!;
-    expect(after.fileScope).toEqual(["src/app/page.tsx", "src/lib/feature"]);
-    expect(after.scopeRequest).toEqual([]);
-    expect(after.summary).toBe("did the thing");
-    // Carried on, not done again.
-    expect(coder.tasks).toHaveLength(1);
-  });
-
-  it("queues in In Progress while a running ticket works in those files, then starts", async () => {
+  it("carries the kept work on to a pull request once the files are free, with no one answering", async () => {
     const coder = new StubCoder(writesOutside);
     useAgents(coder, new StubReviewer());
     const ticket = await asked();
     const repo = repository();
-    const [other] = await repo.createTickets([
-      {
-        epicId: ticket.epicId,
-        key: "T-2",
-        title: "The page",
-        description: "The page.",
-        acceptanceCriteria: ["It shows"],
-        fileScope: ["src/app"],
-        size: "M",
-        position: 2,
-        dependsOnKeys: [],
-      },
-    ]);
-    await repo.updateTicket(other!.id, { status: "running" });
+    const other = (await repo.boardCards(PROJECT)).find((c) => c.key === "T-9")!;
 
-    const said = await applyCardAction(PROJECT, "ticket", ticket.id, { type: "widen_scope", allow: true });
-
-    expect(said).toContain("queued behind T-2");
-    const after = (await repo.ticketDetail(ticket.id))!;
-    expect(after.status).toBe("queued");
-    expect(after.fileScope).toContain("src/app/page.tsx");
-    expect(after.prNumber).toBeNull();
-    const runs = coder.tasks.length;
-
-    // T-2 stops running: T-1's turn comes, with no one moving it.
-    await repo.updateTicket(other!.id, { status: "review" });
+    // T-9 stops running: T-1's turn comes, with no one moving it.
     await publish(PROJECT, {
       type: "card.status",
-      cardId: other!.id,
+      cardId: other.id,
       kind: "ticket",
       status: "review",
       stalledIn: null,
@@ -1173,21 +1179,13 @@ describe("work that needs files outside the ticket's scope", () => {
       blockedReason: null,
     });
 
-    // Its kept work goes on to a pull request.
-    await until(async () => (await repo.ticketDetail(ticket.id))!.prNumber !== null, "the queued run");
-    expect(coder.tasks).toHaveLength(runs);
-  });
-
-  it("drops the kept work and starts again within the scope when the person says no", async () => {
-    const coder = new StubCoder(writesOutside);
-    useAgents(coder, new StubReviewer());
-    const ticket = await asked();
-
-    await applyCardAction(PROJECT, "ticket", ticket.id, { type: "widen_scope", allow: false });
-
-    await until(async () => coder.tasks.length === 2, "the second run");
-    expect(coder.tasks[1]!.fileScope).toEqual(["src/lib/feature"]);
-    expect((await noteTexts(PROJECT, ticket.id)).at(-1)).toContain("inside the file scope");
+    await until(async () => !!(await repo.ticketDetail(ticket.id))?.prNumber, "the kept work's pull request");
+    const after = (await repo.ticketDetail(ticket.id))!;
+    expect(after.fileScope).toEqual(["src/app/page.tsx", "src/lib/feature"]);
+    expect(after.scopeRequest).toEqual([]);
+    expect(after.summary).toBe("did the thing");
+    // Carried on, not done again.
+    expect(coder.tasks).toHaveLength(1);
   });
 });
 

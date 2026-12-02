@@ -47,6 +47,19 @@ beforeEach(() => {
 });
 
 describe("reportStall", () => {
+  it("says nothing for a ticket being drafted, but tells the person when drafting fails", async () => {
+    const t = await seed();
+    const drafting = { ...stall(t.id, "blocked", "Drafting the ticket…"), stalledIn: "todo" } as FormicEvent;
+    await reportStall(PROJECT, drafting);
+    expect(await messages()).toHaveLength(0);
+
+    const failed = { ...stall(t.id, "failed", "Drafting failed\nboom"), stalledIn: "todo" } as FormicEvent;
+    await reportStall(PROJECT, failed);
+    const all = await messages();
+    expect(all).toHaveLength(1);
+    expect(all[0]!.content).toContain("needs you: Failed. Drafting failed");
+  });
+
   it("posts a question stall once, naming the card and linking it", async () => {
     const t = await seed();
     const e = stall(t.id, "blocked", "Question: Which database?");
@@ -72,6 +85,13 @@ describe("reportStall", () => {
     await reportStall(PROJECT, stall(t.id, "blocked", "Question: A?"));
     await reportStall(PROJECT, stall(t.id, "blocked", "Question: B?"));
     expect(await messages()).toHaveLength(2);
+  });
+
+  it("posts nothing for a ticket waiting on another card, which carries on when that one merges", async () => {
+    const t = await seed();
+    await reportStall(PROJECT, stall(t.id, "blocked", "Waiting on EPIC-1-T2, then updates from main\nci / test fails and this change does not touch it."));
+    await reportStall(PROJECT, stall(t.id, "blocked", "Waiting on #726, then updates from main"));
+    expect(await messages()).toHaveLength(0);
   });
 
   it("posts nothing for a usage-limit stop", async () => {

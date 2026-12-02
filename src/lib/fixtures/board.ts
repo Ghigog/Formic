@@ -11,7 +11,7 @@ import { questionReason } from "@/lib/domain/question";
  * two columns at once — it is a mockup, and the brief says the ids are sample
  * data — the fixture keeps one card per ticket and moves it, so the board is
  * internally consistent while every card anatomy still has something to draw:
- * a backlog epic and a raw idea, a To Do DAG with one unlocked and one
+ * a backlog epic and two raw ideas (draft Epics, as both stores keep them), a To Do DAG with one unlocked and one
  * blocked child, two running cards, a failing and a passing review, and a
  * merged group. That merged group scores enough to start the colony at Lv 2,
  * where the first Sentinel unlocks.
@@ -55,7 +55,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
     createdAt: daysAgo(1),
     updatedAt: daysAgo(1),
     kind: "epic",
-    key: "EPIC-04",
+    key: "EPIC-4",
     title: "Concurrent merge queue",
     status: "specified",
     stage: 2,
@@ -68,7 +68,8 @@ export const FIXTURE_CARDS: BoardCard[] = [
     id: "idea-1",
     createdAt: daysAgo(0.1),
     updatedAt: daysAgo(0.1),
-    key: "RAW-07",
+    kind: "epic",
+    key: "EPIC-2",
     title: "Swipe between columns on mobile instead of drag-and-drop",
     status: "draft",
     stage: 1,
@@ -79,7 +80,8 @@ export const FIXTURE_CARDS: BoardCard[] = [
     id: "idea-2",
     createdAt: daysAgo(0.3),
     updatedAt: daysAgo(0.3),
-    key: "RAW-08",
+    kind: "epic",
+    key: "EPIC-5",
     title: "Ambient drawer flickers when the terminal opens",
     status: "draft",
     stage: 1,
@@ -93,7 +95,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
     createdAt: daysAgo(6),
     updatedAt: daysAgo(4),
     kind: "epic",
-    key: "EPIC-03",
+    key: "EPIC-3",
     title: "Agentic execution loop",
     status: "ready",
     stage: 3,
@@ -298,7 +300,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
     createdAt: daysAgo(9),
     updatedAt: daysAgo(5),
     kind: "epic",
-    key: "EPIC-01",
+    key: "EPIC-1",
     title: "Board foundations",
     status: "merged",
     stage: 8,

@@ -3,6 +3,7 @@ import "server-only";
 import { normalizeRepo } from "@/lib/secrets/repo";
 import { isProviderId } from "@/lib/llm/providers";
 import { PRUNABLE_EVENT_TYPES } from "@/lib/domain/events";
+import { openStayTokens, type TokenStay, type TokenWork } from "@/lib/kpi/tokens";
 
 import { Prisma } from "@/generated/prisma/client";
 
@@ -143,10 +144,12 @@ function epicAgent(
 }
 
 /** A board with no repository is stored with a null one; callers see it empty. */
-function toProjectSummary<T extends { repoFullName: string | null }>(
+function toProjectSummary<T extends { repoFullName: string | null; colonyMode: string }>(
   row: T,
-): Omit<T, "repoFullName"> & { repoFullName: string } {
-  return { ...row, repoFullName: row.repoFullName ?? "" };
+): Omit<T, "repoFullName" | "colonyMode"> & { repoFullName: string; colonyMode: "auto" | "manual" | "off" } {
+  // The column is a string: anything but "manual" or "off" reads as Automatic.
+  const colonyMode = row.colonyMode === "manual" || row.colonyMode === "off" ? row.colonyMode : "auto";
+  return { ...row, repoFullName: row.repoFullName ?? "", colonyMode };
 }
 
 function epicKey(number: number): string {
@@ -175,6 +178,37 @@ async function recordColumnChange(
     data: { exitedAt: now },
   });
   await tx.ticketColumnEntry.create({ data: { ticketId, column, enteredAt: now } });
+}
+
+/** Closes an Epic's open column stay and opens the next at one instant. */
+async function recordEpicColumnChange(
+  tx: Pick<Prisma.TransactionClient, "epicColumnEntry">,
+  epicId: string,
+  column: ColumnId,
+): Promise<void> {
+  const now = new Date();
+  await tx.epicColumnEntry.updateMany({ where: { epicId, exitedAt: null }, data: { exitedAt: now } });
+  await tx.epicColumnEntry.create({ data: { epicId, column, enteredAt: now } });
+}
+
+/**
+ * Runs a write on an Epic and records its column change, if the write made
+ * one. Every Epic status, stalledIn or misplacedIn write goes through this.
+ */
+async function writeEpic(
+  epicId: string,
+  write: (tx: Prisma.TransactionClient) => Promise<unknown>,
+): Promise<void> {
+  await prisma().$transaction(async (tx) => {
+    const select = { status: true, stalledIn: true, misplacedIn: true } as const;
+    const before = await tx.epic.findUnique({ where: { id: epicId }, select });
+    await write(tx);
+    if (!before) return;
+    const after = await tx.epic.findUnique({ where: { id: epicId }, select });
+    if (after && columnOf(before) !== columnOf(after)) {
+      await recordEpicColumnChange(tx, epicId, columnOf(after));
+    }
+  });
 }
 
 export class PrismaRepository implements Repository {
@@ -985,6 +1019,38 @@ export class PrismaRepository implements Repository {
       : [];
     const startedAt = new Map(firstStarts.map((r) => [r.ticketId, r._min.startedAt]));
 
+    // Each card's stays and work, in three grouped reads for the whole board.
+    const cardRefs = [
+      ...epics.map((e) => ({ kind: "epic" as const, id: e.id })),
+      ...tickets.map((t) => ({ kind: "ticket" as const, id: t.id })),
+    ];
+    const stays = new Map<string, TokenStay[]>();
+    if (cardRefs.length) {
+      const [epicStays, ticketStays] = await Promise.all([
+        epics.length
+          ? db.epicColumnEntry.findMany({
+              where: { epicId: { in: epics.map((e) => e.id) } },
+              orderBy: [{ enteredAt: "asc" }, { id: "asc" }],
+              select: { epicId: true, column: true, enteredAt: true, exitedAt: true },
+            })
+          : [],
+        tickets.length
+          ? db.ticketColumnEntry.findMany({
+              where: { ticketId: { in: tickets.map((t) => t.id) } },
+              orderBy: [{ enteredAt: "asc" }, { id: "asc" }],
+              select: { ticketId: true, column: true, enteredAt: true, exitedAt: true },
+            })
+          : [],
+      ]);
+      for (const e of [...epicStays.map((r) => ({ ...r, id: r.epicId })), ...ticketStays.map((r) => ({ ...r, id: r.ticketId }))]) {
+        const list = stays.get(e.id) ?? [];
+        list.push({ column: e.column, enteredAt: e.enteredAt.toISOString(), exitedAt: e.exitedAt?.toISOString() ?? null });
+        stays.set(e.id, list);
+      }
+    }
+    const work = await this.cardTokenWork(cardRefs);
+    const columnTokens = (id: string) => openStayTokens(stays.get(id) ?? [], work.get(id) ?? []);
+
     // A legacy Epic with no number is numbered by age among all of them.
     const numbers = epicNumbers(
       epicId && epics.some((e) => e.number === null)
@@ -1030,6 +1096,7 @@ export class PrismaRepository implements Repository {
         doneCount: epic.tickets.filter((t) => t.status === "merged").length,
         createdAt: epic.createdAt.toISOString(),
         updatedAt: epic.updatedAt.toISOString(),
+        columnTokens: columnTokens(epic.id),
       }));
 
     const ticketCards: BoardCard[] = tickets.map((t) => {
@@ -1090,6 +1157,7 @@ export class PrismaRepository implements Repository {
       mergeMultiplier: t.mergeMultiplier,
       scouts: t.scouts,
       scoutPick: t.scoutPick,
+      columnTokens: columnTokens(t.id),
       };
     });
 
@@ -1112,6 +1180,57 @@ export class PrismaRepository implements Repository {
     await prisma().ticketChange.create({
       data: { ticketId, kind: change.kind, detail: (change.detail ?? undefined) as never },
     });
+  }
+
+  async cardTokenWork(cards: { kind: "epic" | "ticket"; id: string }[]): Promise<Map<string, TokenWork[]>> {
+    const work = new Map<string, TokenWork[]>();
+    const add = (id: string, item: TokenWork) => work.set(id, [...(work.get(id) ?? []), item]);
+    const ids = cards.map((c) => c.id);
+    if (ids.length === 0) return work;
+    const db = prisma();
+    const [runs, messages] = await Promise.all([
+      db.agentRun.findMany({
+        where: { startedAt: { not: null }, OR: [{ ticketId: { in: ids } }, { epicId: { in: ids } }] },
+        select: { ticketId: true, epicId: true, status: true, startedAt: true, tokensIn: true, tokensOut: true },
+      }),
+      db.cardChatMessage.findMany({
+        where: { cardId: { in: ids }, role: "assistant" },
+        select: { cardId: true, status: true, createdAt: true, tokensIn: true, tokensOut: true },
+      }),
+    ]);
+    for (const run of runs) {
+      const id = run.ticketId ?? run.epicId;
+      if (!id || !run.startedAt) continue;
+      const finished = run.status === "succeeded" || run.status === "failed" || run.status === "blocked";
+      add(id, {
+        at: run.startedAt.toISOString(),
+        tokensIn: run.tokensIn,
+        tokensOut: run.tokensOut,
+        reported: !(finished && run.tokensIn + run.tokensOut === 0),
+      });
+    }
+    for (const m of messages) {
+      add(m.cardId, {
+        at: m.createdAt.toISOString(),
+        tokensIn: m.tokensIn,
+        tokensOut: m.tokensOut,
+        reported: !(m.status === "done" && m.tokensIn + m.tokensOut === 0),
+      });
+    }
+    return work;
+  }
+
+  async epicColumnEntries(epicId: string): Promise<TicketColumnEntry[]> {
+    const rows = await prisma().epicColumnEntry.findMany({
+      where: { epicId },
+      orderBy: [{ enteredAt: "asc" }, { id: "asc" }],
+    });
+    return rows.map((e) => ({
+      column: e.column,
+      enteredAt: e.enteredAt.toISOString(),
+      exitedAt: e.exitedAt?.toISOString() ?? null,
+      synthetic: e.synthetic,
+    }));
   }
 
   async ticketColumnEntries(ticketId: string): Promise<TicketColumnEntry[]> {
@@ -1247,6 +1366,7 @@ export class PrismaRepository implements Repository {
         spikeTicketId: input.spikeTicketId ?? null,
         status: "draft",
         stage: 1,
+        columnEntries: { create: { column: columnOf({ status: "draft" }) } },
       },
     });
 
@@ -1428,7 +1548,7 @@ export class PrismaRepository implements Repository {
     // A person's move drops a hold on a prerequisite's merge.
     const ticketData = { ...data, waitsForMerge: null };
     if (input.kind === "epic") {
-      await db.epic.update({ where: { id: input.cardId }, data });
+      await writeEpic(input.cardId, (tx) => tx.epic.update({ where: { id: input.cardId }, data }));
     } else {
       await db.$transaction(async (tx) => {
         const before = await tx.ticket.findUnique({
@@ -1641,9 +1761,8 @@ export class PrismaRepository implements Repository {
   }
 
   async setEpicPrd(epicId: string, prd: unknown, byHuman: boolean, title?: string): Promise<void> {
-    const db = prisma();
     const name = title?.trim();
-    await db.epic.update({
+    await writeEpic(epicId, (db) => db.epic.update({
       where: { id: epicId },
       data: {
         ...(name ? { title: name } : {}),
@@ -1657,12 +1776,11 @@ export class PrismaRepository implements Repository {
         misplacedIn: null,
         misplacedReason: null,
       },
-    });
+    }));
   }
 
   async setEpicShowcase(epicId: string, markdown: string): Promise<void> {
-    const db = prisma();
-    await db.epic.update({
+    await writeEpic(epicId, (db) => db.epic.update({
       where: { id: epicId },
       data: {
         showcase: markdown,
@@ -1672,7 +1790,7 @@ export class PrismaRepository implements Repository {
         misplacedIn: null,
         misplacedReason: null,
       },
-    });
+    }));
   }
 
   async deleteTickets(ticketIds: string[]): Promise<void> {
@@ -1685,6 +1803,18 @@ export class PrismaRepository implements Repository {
       data: [...new Set(waitsForEpicIds)].map((waitsForEpicId) => ({ epicId, waitsForEpicId })),
       skipDuplicates: true,
     });
+  }
+
+  async renameEpic(epicId: string, title: string): Promise<void> {
+    await prisma().epic.update({ where: { id: epicId }, data: { title } });
+  }
+
+  async removeEpicWait(epicId: string, waitsForEpicId: string): Promise<void> {
+    await prisma().epicDependency.deleteMany({ where: { epicId, waitsForEpicId } });
+  }
+
+  async removeDependency(ticketId: string, dependsOnTicketId: string): Promise<void> {
+    await prisma().ticketDependency.deleteMany({ where: { ticketId, dependsOnTicketId } });
   }
 
   async addDependencies(edges: Array<{ ticketId: string; dependsOnTicketId: string }>): Promise<void> {
@@ -1705,7 +1835,7 @@ export class PrismaRepository implements Repository {
     epicId: string,
     stall: { status: "blocked" | "failed"; stalledIn: ColumnId; stage: number; reason: string },
   ): Promise<void> {
-    await prisma().epic.updateMany({
+    await writeEpic(epicId, (db) => db.epic.updateMany({
       where: { id: epicId },
       data: {
         status: stall.status,
@@ -1715,7 +1845,7 @@ export class PrismaRepository implements Repository {
         misplacedIn: null,
         misplacedReason: null,
       },
-    });
+    }));
   }
 
   async appendEvent(
@@ -2443,7 +2573,7 @@ export class PrismaRepository implements Repository {
 
   async setColony(
     projectId: string,
-    colony: { colonySize: number | null; colonyReserve: number; autoScout: boolean },
+    colony: { colonyMode: "auto" | "manual" | "off"; colonySize: number | null; colonyReserve: number; autoScout: boolean },
   ): Promise<void> {
     await prisma().project.update({ where: { id: projectId }, data: colony });
   }
@@ -2852,13 +2982,18 @@ export class PrismaRepository implements Repository {
     if (!needsRebalance(cards.map((c) => c.position))) return;
 
     const fresh = rebalance(cards.length);
-    await db.$transaction(
-      cards.map((card, i) =>
-        card.kind === "epic"
-          ? db.epic.update({ where: { id: card.id }, data: { position: fresh[i]! } })
-          : db.ticket.update({ where: { id: card.id }, data: { position: fresh[i]! } }),
-      ),
-    );
+    // Two moves in one column rebalance at once; their multi-row updates
+    // deadlock on Postgres (a 500), so take turns per project.
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${projectId}))`;
+      for (const [i, card] of cards.entries()) {
+        if (card.kind === "epic") {
+          await tx.epic.update({ where: { id: card.id }, data: { position: fresh[i]! } });
+        } else {
+          await tx.ticket.update({ where: { id: card.id }, data: { position: fresh[i]! } });
+        }
+      }
+    });
   }
 }
 

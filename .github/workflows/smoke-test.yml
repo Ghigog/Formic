@@ -1,13 +1,10 @@
 name: Production smoke test
 
 on:
-  # Starts by itself after a production deploy: the CI workflow's deploy job
-  # only runs on a dispatch from main, so a CI run that completed successfully
-  # for that event on main is a deploy that finished (other CI runs never reach
-  # the deploy job, so they are skipped by the job's condition). Can still be
+  # Starts by itself after a Deploy run on main succeeds. Can still be
   # dispatched by hand: Actions → Production smoke test → Run workflow.
   workflow_run:
-    workflows: [CI]
+    workflows: [Deploy]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -19,7 +16,7 @@ env:
 
 jobs:
   smoke-test:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

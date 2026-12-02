@@ -2,6 +2,7 @@ import "server-only";
 
 import { gunzipSync, gzipSync } from "node:zlib";
 
+import { reportedLimit } from "@/lib/agents/limits";
 import { cloneUrl } from "@/lib/coder/checkout";
 import { repository } from "@/lib/db";
 import { readStreamLine, type StreamItem } from "@/lib/runner/stream";
@@ -77,6 +78,8 @@ export interface E2bTurnResult {
   branch: string;
   /** The head of the turn's staging branch, when the PM committed something. */
   changeSha: string | null;
+  /** Claude Code reported its plan's limit. */
+  limited?: { until: Date | null };
 }
 
 /** The sandbox could not be had at all: the turn goes to CI instead. */
@@ -157,14 +160,31 @@ async function sandboxFor(input: E2bTurnInput): Promise<PmSandbox> {
   return sandbox;
 }
 
-/** The last `result` event of Claude Code's stream: its reply, whether it failed, and its session id. */
+/**
+ * A turn's reply, whether it failed and its session id. The reply joins every
+ * top-level assistant text (a `result` event holds only the last message's);
+ * it falls back to the last `result` text when the stream has none.
+ */
 export function resultOf(stream: string): { reply: string | null; isError: boolean; sessionId: string | null } {
   let found: { reply: string | null; isError: boolean; sessionId: string | null } = { reply: null, isError: false, sessionId: null };
+  const texts: string[] = [];
   for (const line of stream.split("\n")) {
     const t = line.trim();
     if (!t.startsWith("{")) continue;
     try {
-      const event = JSON.parse(t) as { type?: unknown; result?: unknown; is_error?: unknown; session_id?: unknown };
+      const event = JSON.parse(t) as {
+        type?: unknown;
+        result?: unknown;
+        is_error?: unknown;
+        session_id?: unknown;
+        parent_tool_use_id?: unknown;
+        message?: { content?: unknown };
+      };
+      if (event.type === "assistant" && event.parent_tool_use_id == null && Array.isArray(event.message?.content)) {
+        for (const block of event.message.content as { type?: unknown; text?: unknown }[]) {
+          if (block?.type === "text" && typeof block.text === "string") texts.push(block.text);
+        }
+      }
       if (event.type !== "result") continue;
       found = {
         reply: typeof event.result === "string" ? event.result : null,
@@ -175,6 +195,7 @@ export function resultOf(stream: string): { reply: string | null; isError: boole
       // Not an event.
     }
   }
+  if (texts.length > 0) found.reply = texts.join("\n\n");
   return found;
 }
 
@@ -277,7 +298,9 @@ export async function runE2bTurn(input: E2bTurnInput): Promise<E2bTurnResult> {
       : result.isError || done.exitCode !== 0
         ? failure("Claude Code stopped with an error", { stdout: result.reply ?? "", stderr: done.stderr })
         : null;
-    return await ended(sandbox, input, { reply: why ? null : result.reply, failure: why, sessionId, changeSha });
+    const reported = reportedLimit(stream);
+    const limited = why && reported?.limited ? { until: reported.until } : undefined;
+    return await ended(sandbox, input, { reply: why ? null : result.reply, failure: why, sessionId, changeSha, limited });
   } catch (e) {
     return await ended(sandbox, input, { failure: `The PM's sandbox failed: ${e instanceof Error ? e.message : String(e)}` });
   }
@@ -287,7 +310,7 @@ export async function runE2bTurn(input: E2bTurnInput): Promise<E2bTurnResult> {
 async function ended(
   sandbox: PmSandbox,
   input: E2bTurnInput,
-  outcome: { reply?: string | null; failure: string | null; sessionId?: string; changeSha?: string | null },
+  outcome: Pick<E2bTurnResult, "failure" | "limited"> & { reply?: string | null; sessionId?: string; changeSha?: string | null },
 ): Promise<E2bTurnResult> {
   const sessionId = outcome.sessionId ?? input.sessionId;
   let file: PackedFile = "";
@@ -308,6 +331,7 @@ async function ended(
     file,
     branch,
     changeSha: outcome.changeSha ?? null,
+    limited: outcome.limited,
   };
 }
 

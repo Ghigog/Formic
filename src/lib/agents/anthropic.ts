@@ -5,6 +5,7 @@ import { APIConnectionError, APIError } from "@anthropic-ai/sdk/error";
 import { describeProviderError } from "./limits";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
+import { mockupSchema, type Mockup } from "@/lib/domain/mockup";
 import { MAX_QUESTIONS, productQuestions, type AgentQuestion } from "@/lib/domain/question";
 
 import type {
@@ -29,6 +30,8 @@ import { authMode } from "@/lib/auth/session";
 import {
   ARCHITECT_BRIEF,
   PRODUCT_BRIEF,
+  withMockupRule,
+  type MockupRequest,
   SHOWCASE_BRIEF,
   withPlanningConventions,
   withProductConventions,
@@ -216,10 +219,10 @@ export class AnthropicProductAgent implements ProductAgent {
 
   async draftPrd(
     ctx: AgentContext,
-    input: { epicId: string; rawRequest: string; attachments: AgentAttachment[] },
+    input: { epicId: string; rawRequest: string; attachments: AgentAttachment[]; mockupRequest?: MockupRequest },
   ): Promise<
     AgentOutcome<
-      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[] }
+      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[]; mockup?: Mockup }
       | { kind: "reroute"; reason: string; ticket: DraftTicket }
     >
   > {
@@ -230,13 +233,14 @@ export class AnthropicProductAgent implements ProductAgent {
       title: z.string().describe("A short imperative Epic title, under 80 characters."),
       prd: prdSchema,
       questions: productQuestions.default([]),
+      mockup: mockupSchema.optional(),
     });
 
     try {
       const stream = anthropicClient(this.config.apiKey).beta.messages.stream({
         model,
         max_tokens: 8_000,
-        system: withProductConventions(this.config.brief ?? PRODUCT_BRIEF),
+        system: withProductConventions(withMockupRule(this.config.brief ?? PRODUCT_BRIEF, input.mockupRequest)),
         ...(shape.thinking ? { thinking: shape.thinking } : {}),
         ...(shape.fallbacks ? { fallbacks: shape.fallbacks } : {}),
         betas: shape.betas,
@@ -317,8 +321,9 @@ export class AnthropicArchitectAgent implements ArchitectAgent {
       instructions?: string[];
       request?: string;
       maxAttempts?: number;
+      mockupRequest?: MockupRequest;
     },
-  ): Promise<AgentOutcome<DraftTicket[]> & { questions?: AgentQuestion[] }> {
+  ): Promise<AgentOutcome<DraftTicket[]> & { questions?: AgentQuestion[]; mockup?: Mockup }> {
     const maxAttempts = input.maxAttempts ?? ATTEMPT_DEFAULTS.decomposition;
     const model = this.config.model ?? MODELS.architect;
     const shape = requestShape(model, { effort: "medium" });
@@ -360,7 +365,7 @@ export class AnthropicArchitectAgent implements ArchitectAgent {
         message = await anthropicClient(this.config.apiKey).beta.messages.create({
           model,
           max_tokens: 16_000,
-          system: withPlanningConventions(this.config.brief ?? ARCHITECT_BRIEF),
+          system: withPlanningConventions(withMockupRule(this.config.brief ?? ARCHITECT_BRIEF, input.mockupRequest)),
           ...(shape.thinking ? { thinking: shape.thinking } : {}),
           ...(shape.fallbacks ? { fallbacks: shape.fallbacks } : {}),
           output_config: {
@@ -398,7 +403,7 @@ export class AnthropicArchitectAgent implements ArchitectAgent {
         raw = null;
       }
       const checked = checkDecomposition(raw);
-      if (checked.ok) return { ok: true, value: checked.tickets, questions: checked.questions, usage: total };
+      if (checked.ok) return { ok: true, value: checked.tickets, questions: checked.questions, ...(checked.mockup && { mockup: checked.mockup }), usage: total };
 
       messages.push(
         { role: "assistant", content: text },

@@ -4,7 +4,8 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { createPmToken, revokePmTokens } from "@/lib/access-tokens";
 import { assistantAgentFor, markKeyLimited, type CliAgent } from "@/lib/agents/presets";
-import { diagnose, formatReset } from "@/lib/agents/limits";
+import { formatReset } from "@/lib/agents/limits";
+import { workedOn } from "@/lib/agents/limit-lift";
 import { signingSecret } from "@/lib/auth/session";
 import { credentialsForProject } from "@/lib/auth/credentials";
 import { projectFor } from "@/lib/board/project";
@@ -309,6 +310,7 @@ async function runInSandbox(input: Omit<Parameters<typeof runE2bTurn>[0], "onIte
     reply: result.reply,
     failure: result.failure,
     changeSha: result.changeSha,
+    limited: result.limited,
   });
   if (result.changeSha) {
     const project = await projectFor(projectId);
@@ -325,13 +327,36 @@ async function runInSandbox(input: Omit<Parameters<typeof runE2bTurn>[0], "onIte
  * a fresh session.
  */
 export async function endPmSession(projectId: string): Promise<void> {
-  const session = await repository().pmSession(projectId);
-  if (session?.sandboxId) {
-    const project = await projectFor(projectId).catch(() => null);
-    const creds = project ? await credentialsForProject(project).catch(() => null) : null;
-    if (creds?.e2bKey) await killPmSandbox(session.sandboxId, creds.e2bKey).catch(() => undefined);
-  }
+  await killBoardSandbox(projectId);
   await endStoredSession(projectId);
+}
+
+/**
+ * Kills the board's PM sandbox, if it has one, with the owner's E2B key. A
+ * failure (no key, E2B down) is logged and swallowed: it must never block
+ * Clear or a delete. A board that is deleted calls this first, since the
+ * key is read from rows the delete removes.
+ */
+export async function killBoardSandbox(projectId: string): Promise<void> {
+  try {
+    const session = await repository().pmSession(projectId);
+    if (!session?.sandboxId) return;
+    const project = await projectFor(projectId);
+    const creds = await credentialsForProject(project);
+    if (creds.e2bKey) await killPmSandbox(session.sandboxId, creds.e2bKey);
+  } catch (err) {
+    console.warn(`[formic] could not kill the PM sandbox of board ${projectId}:`, err);
+  }
+}
+
+/** Kills the PM sandbox of every board this person owns, before their account goes. Never rejects. */
+export async function killOwnerSandboxes(ownerId: string): Promise<void> {
+  try {
+    const boards = await repository().listProjects({ ownerId, includeUnowned: false });
+    await Promise.allSettled(boards.map((b) => killBoardSandbox(b.id)));
+  } catch (err) {
+    console.warn("[formic] could not list boards to kill their PM sandboxes:", err);
+  }
 }
 
 /**
@@ -447,6 +472,8 @@ export interface TurnOutcome {
   failure: string | null;
   /** The head of the branch the job kept the PM's change on, if it changed anything. */
   changeSha: string | null;
+  /** Claude Code reported its plan's limit (see reportedLimit), resetting at `until` if it said. */
+  limited?: { until: Date | null };
 }
 
 /**
@@ -470,8 +497,9 @@ export async function finishSessionTurn(input: {
   await repo.updatePmSession(projectId, { turnJob: null, handoff: null, lastTurnAt: new Date() });
 
   const reply = outcome.reply?.trim() ?? "";
-  const limit = outcome.failure ? diagnose(outcome.failure, "The PM") : null;
-  if (limit?.kind === "limit") {
+  // A PM that replied reached its model: its account is not out of usage.
+  const limit = !reply ? outcome.limited : undefined;
+  if (limit) {
     // Out of usage is not a broken session: keep it, retry nothing, and keep
     // the PM asleep until the window resets so wake-ups stop spending.
     const at = await markPmLimited(projectId, limit.until);
@@ -508,6 +536,7 @@ export async function finishSessionTurn(input: {
     );
   }
   await input.finish({ content: reply, status: "done" });
+  await workedOn(projectId, await repo.assistantAgent(projectId));
   await keepSummary(projectId);
   // A session this long costs a whole history per message: the next one starts fresh from the summary.
   const after = await repo.pmSession(projectId);

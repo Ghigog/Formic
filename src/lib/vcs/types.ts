@@ -260,6 +260,8 @@ export interface VcsClient {
    * numbers it closed.
    */
   closeSupersededPulls(prefix: string, keepBranch: string, reason: string): Promise<number[]>;
+  /** Closes one pull request without merging it, with `reason` as its last comment. Its branch is kept. */
+  closePullRequest(number: number, reason: string): Promise<void>;
   dispatchWorkflow(file: string, ref: string, inputs: Record<string, string>): Promise<void>;
   /**
    * A recent dispatched run of a workflow, found by its title. For when the
@@ -312,8 +314,8 @@ export interface VcsClient {
   deleteStagingBranch(branch: string): Promise<void>;
   /** The commit a branch points at, or null when there is no such branch. */
   branchHead(branch: string): Promise<string | null>;
-  /** How many commits a branch holds; 0 when there is no such branch. */
-  countCommits(branch: string): Promise<number>;
+  /** How many commits a branch holds (only those made by `until`, if given); 0 when there is no such branch. */
+  countCommits(branch: string, until?: Date): Promise<number>;
   /** The latest Actions runs on a branch, from any workflow, newest first. */
   branchRuns(branch: string): Promise<BranchRun[]>;
   /**

@@ -410,6 +410,13 @@ export class MockVcsClient implements VcsClient {
     return closed;
   }
 
+  async closePullRequest(number: number, reason: string): Promise<void> {
+    const pull = pulls().get(number);
+    if (!pull) throw new Error(`No mock pull request ${number}.`);
+    await this.comment(number, reason);
+    pull.state = "closed";
+  }
+
   async dispatchWorkflow(file: string, ref: string, inputs: Record<string, string>): Promise<void> {
     repo().dispatches.push({ file, ref, inputs });
   }

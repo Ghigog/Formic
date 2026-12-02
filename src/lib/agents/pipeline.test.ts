@@ -1,4 +1,6 @@
 import { classifyNotice } from "@/lib/domain/notice";
+import { answerNote, isQuestion, mockupOffered, mockupShown, questionReason } from "@/lib/domain/question";
+import { mockupMarker, parseMockupMarker } from "@/lib/domain/mockup";
 import { cardProblem } from "@/lib/domain/status";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeCard, makeEpicWithChildren } from "@/test/cards";
@@ -37,6 +39,8 @@ const {
   runArchitectDraftTicket,
   runProductAgent,
   stallDraftingTicket,
+  mockupRequestFor,
+  stallEpic,
 } = await import("./pipeline");
 const { repository } = await import("@/lib/db");
 const { publish } = await import("@/lib/events/bus");
@@ -788,5 +792,106 @@ describe("stallDraftingTicket", () => {
     await stallDraftingTicket("project_default", card.id, "The agent finished without an answer.", false);
 
     expect((await repository().cardById(card.id))!.status).toBe("failed");
+  });
+});
+
+describe("a mockup an agent returns", () => {
+  const MOCKUP = { fidelity: "lo-fi" as const, html: "<html><body>desktop and phone</body></html>" };
+  const OFFERED = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", mockupOffer: true }]);
+
+  // publish() is mocked in this file, so notes are appended directly.
+  const note = (epicId: string, text: string) =>
+    repository().appendEvent(PROJECT, "epic.note", { type: "epic.note", epicId, text });
+
+  it("asks for a mockup run only after a yes to an open offer", async () => {
+    const epic = await waitingOnOffer();
+    await note(epic.id, answerNote(OFFERED, "top right, and a mockup of it would be nice"));
+    expect(await mockupRequestFor(PROJECT, epic.id)).toBeUndefined();
+    await note(epic.id, answerNote(OFFERED, "yes"));
+    expect(await mockupRequestFor(PROJECT, epic.id)).toBeDefined();
+  });
+
+  async function waitingOnOffer() {
+    const epic = makeCard({ kind: "epic", status: "waiting", size: null });
+    seedMemory([epic]);
+    await stallEpic(PROJECT, epic.id, OFFERED, { blocked: true, stalledIn: "backlog", stage: 2 });
+    return epic;
+  }
+
+  it("lands as an HTML attachment, a marker in the chat, and the question asked again with the mockup shown", async () => {
+    const epic = await waitingOnOffer();
+
+    await applyPrd(PROJECT, epic.id, PRD, false, [], undefined, MOCKUP);
+
+    const [attachment] = await repository().attachmentsFor({ epicId: epic.id });
+    expect(attachment).toMatchObject({ mimeType: "text/html" });
+    const said = (await repository().cardChatMessages(epic.id)).messages.map((m) => m.content);
+    expect(said).toContain(mockupMarker(attachment!.id, "lo-fi"));
+    const after = await repository().cardById(epic.id);
+    expect(after).toMatchObject({ status: "blocked", stalledIn: "backlog" });
+    expect(isQuestion(after!.blockedReason)).toBe(true);
+    expect(mockupShown(after!.blockedReason)).toEqual({ attachmentId: attachment!.id, fidelity: "lo-fi" });
+    expect(mockupOffered(after!.blockedReason)).toBe(false);
+    expect(after!.blockedReason).toContain("Where does the bell go?");
+    // The question is said again below the picture, without a second offer.
+    expect(said.at(-1)).toContain("Where does the bell go?");
+    expect(said.at(-1)).not.toContain("create a mockup");
+  });
+
+  it("writes no branch, no pull request and no repository file", async () => {
+    const epic = await waitingOnOffer();
+    const before = (await repository().boardCards(PROJECT)).length;
+
+    await applyPrd(PROJECT, epic.id, PRD, false, [], undefined, MOCKUP);
+
+    const cards = await repository().boardCards(PROJECT);
+    expect(cards).toHaveLength(before);
+    expect(cards.every((c) => !("branchName" in c) || !c.branchName)).toBe(true);
+  });
+
+  it("still waits on a question when the Epic was waiting on none", async () => {
+    const epic = makeCard({ kind: "epic", status: "waiting", size: null });
+    seedMemory([epic]);
+
+    await applyPrd(PROJECT, epic.id, PRD, false, [], undefined, MOCKUP);
+
+    const after = await repository().cardById(epic.id);
+    expect(after).toMatchObject({ status: "blocked" });
+    expect(isQuestion(after!.blockedReason)).toBe(true);
+    expect(mockupShown(after!.blockedReason)).not.toBeNull();
+  });
+
+  it("stalls an Architect Agent's mockup the same way, in To Do", async () => {
+    const [epic] = makeEpicWithChildren({ status: "ready" }, []);
+    seedMemory([epic!]);
+    await repository().setEpicPrd(epic!.id, PRD, true);
+    useArchitect(
+      new (class implements ArchitectAgent {
+        async decompose(): Promise<AgentOutcome<DraftTicket[]> & { mockup?: typeof MOCKUP }> {
+          return { ok: true, value: [], mockup: MOCKUP, usage: NO_USAGE };
+        }
+        async draftTicket(): Promise<never> {
+          throw new Error("not used");
+        }
+      })(),
+    );
+
+    await decomposeEpic(PROJECT, epic!.id);
+
+    const after = await repository().cardById(epic!.id);
+    expect(after).toMatchObject({ status: "blocked", stalledIn: "todo" });
+    expect(mockupShown(after!.blockedReason)).not.toBeNull();
+    expect(await repository().attachmentsFor({ epicId: epic!.id })).toHaveLength(1);
+  });
+
+  it("creates no attachment and no mockup message when the output has none", async () => {
+    const epic = makeCard({ kind: "epic", status: "waiting", size: null });
+    seedMemory([epic]);
+
+    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who rings it?", why: "" }]);
+
+    expect(await repository().attachmentsFor({ epicId: epic.id })).toEqual([]);
+    const said = (await repository().cardChatMessages(epic.id)).messages;
+    expect(said.some((m) => parseMockupMarker(m.content))).toBe(false);
   });
 });

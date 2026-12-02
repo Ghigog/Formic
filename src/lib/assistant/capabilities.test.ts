@@ -384,13 +384,14 @@ describe("changing the code without a ticket", () => {
 });
 
 describe("acting on the board for the person", () => {
-  it("re-runs a ticket's red check once", async () => {
+  it("re-runs a ticket's red check whenever the person asks, past its second attempt too", async () => {
+    // The board's own retry stops at one; a re-run a person asks for is theirs to ask for.
     const { ticket } = await seedRedTicket();
 
     expect(await applyAction(PROJECT, { type: "rerun_ci", key: ticket.key })).toContain("Re-running");
     expect(MockVcsClient.runner().reruns).toEqual([55]);
-    // Its second attempt is on the books: a third is not the assistant's to start.
-    await expect(applyAction(PROJECT, { type: "rerun_ci", key: ticket.key })).rejects.toThrow(/already re-ran/);
+    expect(await applyAction(PROJECT, { type: "rerun_ci", key: ticket.key })).toContain("Re-running");
+    expect(MockVcsClient.runner().reruns).toEqual([55, 55]);
   });
 
   it("adds a follow-up to the Epic it belongs to, after the ticket it follows", async () => {

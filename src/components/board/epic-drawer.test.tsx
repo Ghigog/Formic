@@ -77,6 +77,35 @@ function open(
 }
 
 describe("EpicDrawer", () => {
+  it("looks again when the board sees the Epic stall after it opened", async () => {
+    const asking = { ...epic, status: "blocked" as const, stalledIn: "backlog" as const, stage: 2, blockedReason: questionReason("The Product Agent", [{ question: "Who sees this?", why: "Access." }]) };
+    let body = detail();
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input.toString();
+      return url.includes("/api/attachments") ? Response.json({ attachments: [] }) : Response.json(body);
+    }));
+    const { rerender } = render(<EpicDrawer epicId="e-1" onClose={() => {}} listedAs="specified" />);
+    await screen.findByRole("dialog", { name: "Epic detail" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    body = detail({ epic: asking });
+    rerender(<EpicDrawer epicId="e-1" onClose={() => {}} listedAs="blocked" />);
+    expect(await screen.findByRole("alert")).toHaveAttribute("data-severity", "question");
+  });
+
+  it("looks again when the board's view of the Epic changes", async () => {
+    const fetchEpic = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/attachments")) return Response.json({ attachments: [] });
+      return Response.json(detail());
+    });
+    vi.stubGlobal("fetch", fetchEpic);
+    const loads = () => fetchEpic.mock.calls.filter(([u]) => String(u) === "/api/epics/e-1").length;
+    const { rerender } = render(<EpicDrawer epicId="e-1" onClose={() => {}} listedAs="waiting|" />);
+    await waitFor(() => expect(loads()).toBe(1));
+    rerender(<EpicDrawer epicId="e-1" onClose={() => {}} listedAs="blocked|Question" />);
+    await waitFor(() => expect(loads()).toBe(2));
+  });
+
   describe("stopping its agent", () => {
     it("offers Stop agent while an agent is on the Epic, and stops it", async () => {
       const onChanged = vi.fn();
@@ -106,6 +135,27 @@ describe("EpicDrawer", () => {
       expect(await screen.findByRole("button", { name: "Archive" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Stop agent" })).not.toBeInTheDocument();
     });
+  });
+
+  it("removes the Epic's Queen with a DELETE for its id", async () => {
+    const calls: { method?: string; body?: string }[] = [];
+    const onChanged = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/attachments")) return Response.json({ attachments: [] });
+        if (url === "/api/queens") {
+          calls.push({ method: init?.method, body: String(init?.body) });
+          return Response.json({ ok: true });
+        }
+        return Response.json(detail({ epic: { ...epic, queen: true } }));
+      }),
+    );
+    render(<EpicDrawer epicId="e-1" onClose={() => {}} onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Queen" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(calls).toEqual([{ method: "DELETE", body: JSON.stringify({ cardId: "e-1" }) }]);
   });
 
   describe("archiving", () => {

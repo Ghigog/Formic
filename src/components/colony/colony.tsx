@@ -106,6 +106,8 @@ export interface ColonyApi {
   spikeWin: BoardCard | null;
   closeSpikeWin: () => void;
   sfx: (n: Sfx, v?: number) => void;
+  /** The per-board prefix this board keeps its browser-side state under (`formic:colony:<repo>`). */
+  storageKey: string;
   fx: ColonyFx;
   /** Epoch ms, a second at a time: what the heat bars are measured against. */
   now: number;
@@ -735,7 +737,7 @@ export function ColonyProvider({
       const [x, y, r] = centerOf(e);
       sfx("reveal");
       fx.ring(x, y, "var(--terracotta-deep)", 70, 0.5);
-      fx.pop(x, r.top, "READY", `${card.key} ready to move`, "var(--terracotta-deep)", 15);
+      fx.pop(x, r.top, "READY", `${card.key} updated`, "var(--terracotta-deep)", 15);
     }
     function ciPassed(card: BoardCard) {
       const e = el(card);
@@ -852,6 +854,7 @@ export function ColonyProvider({
   );
 
   const api: ColonyApi = {
+    storageKey,
     cards,
     extras,
     score,

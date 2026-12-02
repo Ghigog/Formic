@@ -44,8 +44,11 @@ describe("useBoard", () => {
   it("folds events into cards, extras and stats", () => {
     const { result } = renderHook(() => useBoard([card("c1", "T-1")], stats));
 
-    send({ type: "card.queen", cardId: "c1", kind: "ticket" });
+    send({ type: "card.queen", cardId: "c1", kind: "ticket", placed: true });
     expect(result.current.cards[0]!.queen).toBe(true);
+
+    send({ type: "card.queen", cardId: "c1", kind: "ticket", placed: false });
+    expect(result.current.cards[0]!.queen).toBe(false);
 
     send({ type: "ci.status", ticketId: "c1", state: "passing" });
     expect(result.current.extras.c1?.ci).toBe("passing");
@@ -104,6 +107,17 @@ describe("useBoard", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/board", { cache: "no-store" });
     expect(result.current.cards.map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("looks again when a card's chat answer finishes", async () => {
+    fetchMock.mockImplementation(async () => Response.json({ cards: [card("c1", "T-1")] }));
+    renderHook(() => useBoard([card("c1", "T-1")], stats));
+    send({ type: "card.chat", cardId: "c1", state: "answering" }, 2);
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(fetchMock).not.toHaveBeenCalled();
+    send({ type: "card.chat", cardId: "c1", state: "idle" }, 3);
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the newest look when an older one answers last", async () => {

@@ -9,7 +9,9 @@ import {
   type DropResult,
 } from "@hello-pangea/dnd";
 import { cn } from "@/components/ui/cn";
+import { flushSync } from "react-dom";
 import { Column, columnCount } from "./column";
+import { columnFold } from "./fold";
 import { EMPTY_VIEW, type ColumnView } from "./view";
 import {
   emptyCollapsedEpics,
@@ -47,6 +49,7 @@ import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { CaptureColumn } from "./new-item-dialog";
 import type { ColumnAgentControls } from "./agent-select";
 import { PlaytestButton } from "@/components/playtest/playtest-button";
+import { useScrollEdges } from "./scroll-edges";
 import { ARCHIVE_DROPPABLE_ID, ArchiveDropZone } from "./archive-drop-zone";
 import { EdgeDropZones, edgeDestination, edgeTargets } from "./edge-drop-zones";
 
@@ -197,6 +200,7 @@ export function Board({
   }, [archivedWanted, onArchivedWanted]);
 
   const isMobile = useMediaQuery("(max-width: 767px)");
+  const isTablet = useMediaQuery("(min-width: 768px) and (max-width: 1279px)");
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // useMediaQuery is false until mount, so the columns stay hidden until the
   // real viewport is known; otherwise mobile flashes the desktop row first.
@@ -253,6 +257,10 @@ export function Board({
   );
   /** The column under a dragged card, for its sounds. Not state: a drag must not re-render the board. */
   const dragOver = useRef<ColumnId | null>(null);
+  // Empty columns tapped open this visit; memory only, so a reload folds them again.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<ColumnId>>(new Set());
+  /** True from before the lift is measured: auto rails widen to full wells first. */
+  const [lifting, setLifting] = useState(false);
   /**
    * The columns as last rendered before a drag began, held until it ends.
    * Agents stream status and progress over SSE while they work, and a tick
@@ -300,6 +308,16 @@ export function Board({
     return out;
   }, [live]);
 
+  const presets = agents?.presets;
+  const agentColumns = agents?.columns;
+  /** The reason a card dropped on `to` waits, when that column's agent is out of usage. */
+  const limitOf = useCallback((to: ColumnId): string | null => {
+    const preset = presets?.find((p) => p.id === agentColumns?.[to]);
+    const until = preset?.limitedUntil ? new Date(preset.limitedUntil) : null;
+    if (!preset || !until || until.getTime() <= Date.now()) return null;
+    const at = until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return `${preset.name} is out of usage until ${at}. Wait for it, or pick an agent on another account for ${COLUMN_LABELS[to]}.`;
+  }, [presets, agentColumns]);
   /** `index` is the drag library's: among the destination's rendered rows. */
   const commit = useCallback(
     async (card: BoardCard, to: ColumnId, index: number) => {
@@ -332,8 +350,20 @@ export function Board({
       );
       // Onto files another agent is writing, it queues behind that one.
       const queues = card.kind === "ticket" && to === "in_progress" && !!runningConflict(card, live);
+      const limit = fits && to !== from && to !== home && to !== "done" && !unstaffed && !card.needsHuman && (depsMet || card.kind === "epic") ? limitOf(to) : null;
       const moved: BoardCard =
-        fits
+        limit
+          ? {
+              ...card,
+              status: "blocked",
+              stalledIn: to,
+              blockedReason: limit,
+              position,
+              detached,
+              misplacedIn: null,
+              misplacedReason: null,
+            }
+          : fits
           ? {
               ...card,
               status:
@@ -394,22 +424,18 @@ export function Board({
         requestAnimationFrame(() => colony?.reject(card.id, "Needs you"));
       }
     },
-    [byColumn, collapsed, live, onTransition, colony, agents],
+    [byColumn, collapsed, live, onTransition, colony, agents, limitOf],
   );
 
   /** Whether a column would take a card dragged out of `from`. */
   // The parts of `agents` that matter, so a parent that rebuilds the object
   // each render does not redraw every card.
-  const presets = agents?.presets;
-  const agentColumns = agents?.columns;
   const accepts = useCallback(
     (from: ColumnId, to: ColumnId) => {
       if (from === to) return true;
-      if (!canUserMove(from, to).ok) return false;
-      const until = presets?.find((p) => p.id === agentColumns?.[to])?.limitedUntil;
-      return !until || new Date(until).getTime() <= Date.now();
+      return canUserMove(from, to).ok;
     },
-    [presets, agentColumns],
+    [],
   );
 
   /* A swipe on the mobile board: where the touch began, unless it is not ours. */
@@ -516,6 +542,7 @@ export function Board({
         accepts: (cardId: string) => boolean;
         onToggleCollapse: (epicId: string) => void;
         onNewItem: () => void;
+        onUnfold: () => void;
         onAssign: (presetId: string | null) => Promise<void> | undefined;
         onEdit: (preset: AgentPreset | null) => void;
       }
@@ -539,6 +566,7 @@ export function Board({
         },
         onToggleCollapse: (epicId) => latest.current.toggleCollapse(col, epicId),
         onNewItem: () => latest.current.onNewItem(col as CaptureColumn),
+        onUnfold: () => setUnfolded((prev) => new Set(prev).add(col)),
         onAssign: (presetId) => latest.current.agents?.onAssign(col, presetId),
         onEdit: (preset) => latest.current.agents?.onEdit(col, preset),
       };
@@ -581,6 +609,9 @@ export function Board({
   // Done's slot, where the others have their agent. It reads its own state from PlaytestProvider.
   const playtestAction = useMemo(() => <PlaytestButton />, []);
 
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const scrollEdges = useScrollEdges(scrollerRef);
+
   const columnElements = visibleColumns.map((col) => (
     <Column
       key={col}
@@ -588,6 +619,14 @@ export function Board({
       cards={byColumn[col]}
       extras={extras}
       bare={isMobile}
+      className={isTablet ? "snap-start min-w-60 flex-1" : undefined}
+      fold={columnFold({
+        tablet: isTablet,
+        empty: columnCount(byColumn[col], col) === 0,
+        tapped: unfolded.has(col),
+        manual: views[col].collapsed,
+      })}
+      onUnfold={handlers[col].onUnfold}
       collapsed={collapsed[col]}
       view={views[col]}
       onViewChange={handlers[col].onViewChange}
@@ -613,9 +652,24 @@ export function Board({
     >
       {columnElements}
     </div>
+  ) : isTablet ? (
+    // One scroll parent for the whole row; it is locked during a drag.
+    <div
+      ref={scrollerRef}
+      data-testid="board-scroller"
+      className={cn(
+        "flex min-h-0 flex-1 snap-x snap-mandatory scroll-px-4 gap-3",
+        dragSnapshot !== null ? "overflow-x-hidden" : "overflow-x-auto",
+      )}
+    >
+      {columnElements}
+    </div>
   ) : (
     columnElements
   );
+
+  // Before the library measures the lists: widen auto rails to full wells.
+  const onBeforeCapture = () => flushSync(() => setLifting(true));
 
   const onDragStart = (start: DragStart) => {
     dragOver.current = start.source.droppableId as ColumnId;
@@ -642,6 +696,7 @@ export function Board({
     (result: DropResult) => {
       dragOver.current = null;
       dragGuard.current = Date.now();
+      setLifting(false);
       setDragSnapshot(null);
       setDraggedId(null);
       const { source, destination, draggableId } = result;
@@ -840,20 +895,37 @@ export function Board({
       )}
 
       <CardEnvContext.Provider value={cardEnv}>
-      <DragDropContext onDragStart={onDragStart} onDragUpdate={onDragUpdate} onDragEnd={onDragEnd}>
+      <DragDropContext onBeforeCapture={onBeforeCapture} onDragStart={onDragStart} onDragUpdate={onDragUpdate} onDragEnd={onDragEnd}>
         <main
           data-colony="board"
+          data-dragging={lifting || undefined}
           onTouchStart={isMobile ? onSwipeStart : undefined}
           onTouchEnd={isMobile ? onSwipeEnd : undefined}
           onTouchCancel={isMobile ? () => (swipeStart.current = null) : undefined}
           className={cn(
-            "relative flex min-h-0 flex-1",
+            "group/board relative flex min-h-0 flex-1",
             !ready && "invisible opacity-0",
             ready && !reducedMotion && "transition-opacity duration-150",
-            isMobile ? "touch-pan-y flex-col gap-3 p-4" : "gap-4 p-6 pb-16",
+            isMobile
+              ? "touch-pan-y flex-col gap-3 p-4"
+              : isTablet
+                ? "p-4 pb-0"
+                : "gap-4 p-6 pb-16",
           )}
         >
           {dragSnapshot ?? columnContent}
+          {isTablet && scrollEdges.start && (
+            <div
+              aria-hidden
+              className="from-cream pointer-events-none absolute inset-y-0 left-4 z-10 w-8 bg-gradient-to-r to-transparent"
+            />
+          )}
+          {isTablet && scrollEdges.end && (
+            <div
+              aria-hidden
+              className="from-cream pointer-events-none absolute inset-y-0 right-4 z-10 w-8 bg-gradient-to-l to-transparent"
+            />
+          )}
           {isMobile && <EdgeDropZones dragging={dragSnapshot !== null} {...edges} />}
           <ArchiveDropZone
             dragging={dragSnapshot !== null}

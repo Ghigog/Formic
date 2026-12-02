@@ -17,6 +17,7 @@ import type {
 } from "@/lib/domain/entities";
 import type { FollowUp } from "@/lib/agents/follow-ups";
 import type { MessageKind } from "@/lib/domain/chat";
+import type { TokenWork } from "@/lib/kpi/tokens";
 import type { ColumnId, TicketStatus } from "@/lib/domain/status";
 import type { ProviderId } from "@/lib/llm/providers";
 
@@ -585,7 +586,11 @@ export interface ProjectSummary {
   unlockAllSentinels: boolean;
   /** When the offer to unlock every Sentinel was dismissed or taken up. Null: still on offer. */
   unlockAllOfferDismissedAt: Date | null;
-  /** The most Coder Agents the board runs at once, scouts included. Null: no cap. */
+  /** When the project joined Formic; the history before it is what it brought in. */
+  createdAt: Date;
+  /** How the colony is capped: "auto" (by level), "manual" (colonySize) or "off". */
+  colonyMode: "auto" | "manual" | "off";
+  /** The most Coder Agents the board runs at once in "manual" mode, scouts included. Null otherwise. */
   colonySize: number | null;
   /** Slots of colonySize kept for urgent work. */
   colonyReserve: number;
@@ -1085,6 +1090,10 @@ export interface BoardRepository {
   removeDependenciesOn(ticketId: string): Promise<void>;
   /** Makes an Epic wait for other Epics, by id. Waits it already has are kept, none twice. */
   setEpicWaits(epicId: string, waitsForEpicIds: string[]): Promise<void>;
+  /** Changes an Epic's title only; its PRD and status stay. */
+  renameEpic(epicId: string, title: string): Promise<void>;
+  removeEpicWait(epicId: string, waitsForEpicId: string): Promise<void>;
+  removeDependency(ticketId: string, dependsOnTicketId: string): Promise<void>;
   move(input: MoveInput): Promise<void>;
   /** Epics only: whether it is a holder with no card of its own. */
   setStandalone(epicId: string, standalone: boolean): Promise<void>;
@@ -1221,6 +1230,14 @@ export interface EventRepository {
 
 /** Tickets: their history, details and scouts. */
 export interface TicketRepository {
+  /**
+   * The work (runs and assistant chat answers) of each card given, keyed by
+   * card id, for splitting by column stay (kpi/tokens.ts). Cards with none
+   * are absent. Read in one or two grouped queries, not one per card.
+   */
+  cardTokenWork(cards: { kind: "epic" | "ticket"; id: string }[]): Promise<Map<string, TokenWork[]>>;
+  /** Every column an Epic has been in, oldest first, shaped like a ticket's. */
+  epicColumnEntries(epicId: string): Promise<TicketColumnEntry[]>;
   /** Every column a ticket has been in, oldest first. */
   ticketColumnEntries(ticketId: string): Promise<TicketColumnEntry[]>;
   /** Every change recorded on a ticket after it was specified, oldest first. */
@@ -1337,7 +1354,7 @@ export interface AgentRepository {
   setAssistantAgent(projectId: string, presetId: string | null): Promise<void>;
   setAutoMerge(projectId: string, autoMerge: boolean): Promise<void>;
   /** The colony's size, reserve and auto-scouting (docs/colony.md). */
-  setColony(projectId: string, colony: { colonySize: number | null; colonyReserve: number; autoScout: boolean }): Promise<void>;
+  setColony(projectId: string, colony: { colonyMode: "auto" | "manual" | "off"; colonySize: number | null; colonyReserve: number; autoScout: boolean }): Promise<void>;
   setScoutAgent(projectId: string, presetId: string | null): Promise<void>;
   setAutoEscalate(projectId: string, autoEscalate: boolean): Promise<void>;
   setUnlockAllSentinels(projectId: string, unlockAllSentinels: boolean): Promise<void>;

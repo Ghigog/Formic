@@ -17,9 +17,8 @@ import { COLUMN_LABELS, COLUMNS, columnOf, hasActiveRun } from "@/lib/domain/sta
 import { publish } from "@/lib/events/bus";
 import { positionForIndex } from "@/lib/ordering";
 import { addFollowUpTicket } from "@/lib/board/follow-ups";
-import { mergeByPerson, rerunRedActions, updateFromMain } from "@/lib/review/pipeline";
+import { mergeByPerson, rerunRedActions, STAGE_PR, updateFromMain } from "@/lib/review/pipeline";
 import { waitedOn, waitingOnReason } from "@/lib/domain/notice";
-import { postPmMessage } from "./pm-messages";
 import { ask as askCardChat } from "@/lib/agents/card-chat";
 import { isQuestion, PM_ANSWER_PREFIX } from "@/lib/domain/question";
 import { SENTINELS, sentinel as findSentinel } from "@/lib/sentinels/roster";
@@ -597,22 +596,29 @@ export async function rerunCi(projectId: string, key: string): Promise<string> {
   const client = vcs(project.repoFullName, creds.repoToken);
   const pull = await client.pullRequest(card.prNumber);
   const checks = await client.checksFor(pull.headSha);
-  if (await failureIsInTheCode(client, pull.headBranch, checks, card.status === "blocked" ? card.blockedReason : null)) {
-    const reason = `The head of ${key}'s pull request has not changed, and a re-run tests the same commit, so it would fail the same way. Bringing main into the branch is the step that can turn it green.`;
-    await postPmMessage(projectId, {
-      content: `${key}: ${reason}`,
-      cards: [{ id: card.id, key: card.key, title: card.title }],
-      proposals: [{ summary: `Update ${key} from main`, action: { type: "update_branch", key }, state: "proposed" }],
-    });
-    throw new Error(reason);
+  const ticket = await repository().ticketDetail(card.id);
+  // A re-run tests the same commit, so a failure in the code fails again, and
+  // bringing main in is the step that can turn it green. Not on the commit the
+  // Reviewer approved (the change is vouched for; the check is the question),
+  // nor on a branch that already has everything on main, where there is
+  // nothing to bring in and the person asked for a re-run.
+  const approved = !!ticket && ticket.reviewedSha === pull.headSha;
+  const behind = await client.compare(pull.headSha, pull.baseBranch).then((c) => c.messages.length > 0, () => true);
+  if (!approved && behind && (await failureIsInTheCode(client, pull.headBranch, checks, card.status === "blocked" ? card.blockedReason : null))) {
+    return updateBranch(projectId, key);
   }
-  const started = await rerunRedActions(client, pull.headBranch, checks);
+  const started = await rerunRedActions(client, pull.headBranch, checks, { asked: true });
   if (started === 0) {
-    throw new Error(
-      `${key} has no failed Actions check that can run again: it is green, still running, or already re-ran once and failed again.`,
-    );
+    throw new Error(`${key} has no failed Actions check that can run again: it is green or still running.`);
   }
-  return `Re-running ${started === 1 ? "the failed check" : `${started} failed runs`} on ${key}'s pull request #${pull.number}.`;
+  // Blocked on the failure: back in review, so the re-run's result moves it on
+  // by itself (green on an approved head merges, from react()).
+  if (card.status === "blocked") {
+    await repository().updateTicket(card.id, { status: "review", stalledIn: null, blockedReason: null, stage: STAGE_PR });
+    await publish(projectId, { type: "card.status", cardId: card.id, kind: "ticket", status: "review", stalledIn: null, stage: STAGE_PR, blockedReason: null });
+  }
+  const names = [...new Set(checks.filter((c) => c.status === "completed" && c.conclusion === "failure").map((c) => c.name))].join(", ");
+  return `Re-running ${names || "the failed checks"} on ${key}'s pull request #${pull.number}.`;
 }
 
 /** A blocked card now waits on a pull request that fixes what blocked it: its reason says so, over the one it had. */
@@ -773,6 +779,7 @@ export async function addDependency(projectId: string, key: string, dependsOn: s
   const find = (k: string) => cards.find((c) => c.key.toLowerCase() === k.trim().toLowerCase() && !c.archived);
   const ticket = find(key);
   const before = find(dependsOn);
+  if (ticket?.kind === "epic" || before?.kind === "epic") return addEpicWait(projectId, cards, ticket, before, key, dependsOn);
   if (!ticket || ticket.kind !== "ticket") throw new Error(`${key} is not a ticket on the board.`);
   if (!before || before.kind !== "ticket") throw new Error(`${dependsOn} is not a ticket on the board.`);
   if (ticket.id === before.id) throw new Error("A ticket cannot wait for itself.");
@@ -801,4 +808,76 @@ export async function addDependency(projectId: string, key: string, dependsOn: s
     blockedReason: ticket.blockedReason,
   });
   return `${ticket.key} now waits for ${before.key}.`;
+}
+
+type Card = Awaited<ReturnType<ReturnType<typeof repository>["boardCards"]>>[number];
+
+async function publishStatus(projectId: string, card: Card): Promise<void> {
+  await publish(projectId, {
+    type: "card.status",
+    cardId: card.id,
+    kind: card.kind,
+    status: card.status,
+    stalledIn: card.stalledIn,
+    stage: card.stage,
+    blockedReason: card.blockedReason,
+  });
+}
+
+/** An Epic waits for another Epic: refused on itself, a merged Epic or a loop. */
+async function addEpicWait(
+  projectId: string,
+  cards: Card[],
+  epic: Card | undefined,
+  before: Card | undefined,
+  key: string,
+  waitsFor: string,
+): Promise<string> {
+  if (!epic || epic.kind !== "epic") throw new Error(`${key} is not an Epic on the board; an Epic can only wait for an Epic.`);
+  if (!before || before.kind !== "epic") throw new Error(`${waitsFor} is not an Epic on the board; an Epic can only wait for an Epic.`);
+  if (epic.id === before.id) throw new Error("An Epic cannot wait for itself.");
+  if (epic.waitsFor?.includes(before.id)) return `${epic.key} already waits for ${before.key}.`;
+  if (before.status === "merged") throw new Error(`${before.key} has merged already; there is nothing to wait for.`);
+  // A loop forms when the other Epic already waits for this one, through any chain.
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const path: string[] = [];
+  const seen = new Set<string>();
+  const reaches = (id: string): boolean => {
+    if (id === epic.id) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return (byId.get(id)?.waitsFor ?? []).some((next) => {
+      path.push(byId.get(next)?.key ?? next);
+      if (reaches(next)) return true;
+      path.pop();
+      return false;
+    });
+  };
+  if (reaches(before.id)) {
+    const loop = [epic.key, before.key, ...path].join(" waits for ");
+    throw new Error(`That would make a loop: ${loop}.`);
+  }
+  await repository().setEpicWaits(epic.id, [before.id]);
+  await publishStatus(projectId, epic);
+  return `${epic.key} now waits for ${before.key}.`;
+}
+
+/** Removes a ticket's dependency on a ticket, or an Epic's wait for an Epic. */
+export async function removeDependency(projectId: string, key: string, from: string): Promise<string> {
+  const cards = await repository().boardCards(projectId);
+  const find = (k: string) => cards.find((c) => c.key.toLowerCase() === k.trim().toLowerCase() && !c.archived);
+  const card = find(key);
+  const other = find(from);
+  if (!card) throw new Error(`${key} is not a card on the board.`);
+  if (!other) throw new Error(`${from} is not a card on the board.`);
+  if (card.kind !== other.kind) throw new Error(`${card.key} and ${other.key} are not the same kind of card.`);
+  if (card.kind === "epic") {
+    if (!card.waitsFor?.includes(other.id)) return `${card.key} does not wait for ${other.key}.`;
+    await repository().removeEpicWait(card.id, other.id);
+  } else {
+    if (!card.dependsOn.includes(other.id)) return `${card.key} does not wait for ${other.key}.`;
+    await repository().removeDependency(card.id, other.id);
+  }
+  await publishStatus(projectId, card);
+  return `${card.key} no longer waits for ${other.key}.`;
 }

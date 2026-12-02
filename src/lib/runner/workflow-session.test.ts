@@ -64,12 +64,14 @@ describe("the workflow's PM session", () => {
     expect(step("Restore the PM's session").env?.GH_TOKEN).toBe("${{ github.token }}");
   });
 
-  function runAgent(env: Record<string, string>) {
+  const resultLine = '{"type":"result","result":"hi","session_id":"s-1"}';
+
+  function runAgent(env: Record<string, string>, stream = resultLine) {
     const box = sandbox();
     const argsFile = path.join(box.root, "args");
     writeFileSync(
       path.join(box.bin, "claude"),
-      `#!/bin/bash\nprintf '%s\\n' "$@" > "${argsFile}"\necho '{"type":"result","result":"hi","session_id":"s-1"}'\n`,
+      `#!/bin/bash\nprintf '%s\\n' "$@" > "${argsFile}"\ncat <<'EOF'\n${stream}\nEOF\n`,
     );
     chmodSync(path.join(box.bin, "claude"), 0o755);
     const run = step("Run the agent").run!;
@@ -90,8 +92,28 @@ describe("the workflow's PM session", () => {
       },
     });
     expect(ran.status, ran.stderr).toBe(0);
+    stdout = readFileSync(path.join(box.temp, "stdout.md"), "utf8");
     return readFileSync(argsFile, "utf8").trim().split("\n");
   }
+  let stdout = "";
+
+  const say = (text: string, parent: string | null = null) =>
+    JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "text", text }, { type: "tool_use" }] } });
+  const turn = [
+    say("Check 1 — in the app"),
+    say("a subagent's words", "toolu_1"),
+    say("Check 2 — on the server"),
+    '{"type":"result","result":"Check 2 — on the server","session_id":"s-1"}',
+  ].join("\n");
+
+  it("keeps the PM's whole reply in a session turn, and only the result text otherwise", () => {
+    runAgent({ FORMIC_SESSION_ID: "s-1", FORMIC_MCP_CONFIG: "/tmp/mcp.json" }, turn);
+    expect(stdout).toBe("Check 1 — in the app\n\nCheck 2 — on the server");
+    runAgent({}, turn);
+    expect(stdout).toBe("Check 2 — on the server");
+    runAgent({ FORMIC_SESSION_ID: "s-1", FORMIC_MCP_CONFIG: "/tmp/mcp.json" });
+    expect(stdout).toBe("hi");
+  });
 
   it("runs Claude Code exactly as before when there is no session", () => {
     const args = runAgent({});

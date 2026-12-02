@@ -1,15 +1,18 @@
 import "server-only";
 
+import { workedOn } from "@/lib/agents/limit-lift";
 import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { TokenScope } from "@/lib/access-tokens";
 import type { UserRecord } from "@/lib/db/repository";
+import { repository } from "@/lib/db";
 import { prdSchema } from "@/lib/domain/entities";
 import { MAX_REQUEST } from "@/lib/domain/request";
 import { COLUMNS } from "@/lib/domain/status";
 import {
   commentCard,
   createBacklogCard,
+  createTodoCard,
   createEpic,
   getCard,
   getColony,
@@ -21,6 +24,7 @@ import {
 } from "./tools";
 import {
   addCardDependency,
+  removeCardDependency,
   addFollowUp,
   answerQuestion,
   cardStatus,
@@ -55,6 +59,7 @@ export const PM_TOOLS = [
   "get_colony",
   "card_status",
   "create_backlog_card",
+  "create_todo_card",
   "create_epic",
   "move_card",
   "update_card",
@@ -64,6 +69,7 @@ export const PM_TOOLS = [
   "open_pull_request",
   "answer_card_question",
   "add_dependency",
+  "remove_dependency",
   "close_card",
   "merge_pull_request",
   "add_follow_up",
@@ -71,6 +77,17 @@ export const PM_TOOLS = [
 ] as const;
 
 const wrongBoard = () => reply({ ok: false, error: WRONG_BOARD });
+
+/** Once a minute per board is plenty: a mark lifted stays lifted. */
+const PM_PROOF_EVERY_MS = 60_000;
+const pmProven = new Map<string, number>();
+
+async function pmWorking(projectId: string): Promise<void> {
+  const now = Date.now();
+  if (now - (pmProven.get(projectId) ?? 0) < PM_PROOF_EVERY_MS) return;
+  pmProven.set(projectId, now);
+  await workedOn(projectId, await repository().assistantAgent(projectId).catch(() => null));
+}
 
 /**
  * A server for one request, whose tools act as one person: read-only when
@@ -84,7 +101,13 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
   const readHint = { readOnlyHint: true };
   // Every tool names its board; a PM token refuses any other before a tool runs.
   const onBoard = <I extends { board: string }>(handle: (input: I) => Promise<ReturnType<typeof reply>>) =>
-    async (input: I) => (scope && input.board !== scope.projectId ? wrongBoard() : handle(input));
+    async (input: I) => {
+      if (scope && input.board !== scope.projectId) return wrongBoard();
+      // A PM calling a tool is a PM whose model is answering: its account has
+      // usage, so a stale mark must not hold back a card it restarts.
+      if (scope) await pmWorking(scope.projectId);
+      return handle(input);
+    };
   server.registerTool(
     "list_boards",
     { description: scope ? "The board this session works on." : "The boards you can see.", annotations: readHint },
@@ -123,12 +146,23 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
   server.registerTool(
     "create_backlog_card",
     {
-      description: "Adds a request to the board's Backlog, as the UI's New card does.",
+      description: "Adds a request that needs a PRD and several tickets to the board's Backlog, as the UI's New card does. The Product Agent may turn a one-fix request into a single T-n ticket in To Do, so check list_cards before naming the card to the person.",
       inputSchema: { board: z.string(), rawRequest: z.string().trim().min(3).max(MAX_REQUEST) },
     },
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
       return reply(gated || (await createBacklogCard(caller, input)));
+    }),
+  );
+  server.registerTool(
+    "create_todo_card",
+    {
+      description: "Adds a request that is one fix or one behaviour as a ticket in To Do, which the Architect Agent drafts. Returns the ticket's T-n key and its column.",
+      inputSchema: { board: z.string(), rawRequest: z.string().trim().min(3).max(MAX_REQUEST) },
+    },
+    onBoard(async (input) => {
+      const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
+      return reply(gated || (await createTodoCard(caller, input)));
     }),
   );
   server.registerTool(
@@ -273,10 +307,18 @@ function registerPmTools(server: McpServer, pm: PmCaller): void {
   server.registerTool(
     "add_dependency",
     {
-      description: "Makes a ticket wait for another ticket on the board to merge first.",
-      inputSchema: { ...cardInput, dependsOn: z.string().describe("The key of the ticket it waits for.") },
+      description: "Makes a ticket wait for another ticket on the board to merge first, or an Epic wait for an earlier Epic (two Epic keys). Only for work that needs the other's change; never because they share files, which Formic already runs one at a time. Refused when it would make a loop.",
+      inputSchema: { ...cardInput, dependsOn: z.string().describe("The key of the ticket or Epic it waits for.") },
     },
     async (input) => reply(await addCardDependency(pm, input)),
+  );
+  server.registerTool(
+    "remove_dependency",
+    {
+      description: "Removes a wrong wait: a ticket's dependency on another ticket, or an Epic's wait for another Epic.",
+      inputSchema: { ...cardInput, from: z.string().describe("The key of the ticket or Epic it no longer waits for.") },
+    },
+    async (input) => reply(await removeCardDependency(pm, input)),
   );
   server.registerTool(
     "close_card",

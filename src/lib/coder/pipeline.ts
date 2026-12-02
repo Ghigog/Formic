@@ -19,7 +19,7 @@ import { runScouts, scoutReturned, scouting, ticketNoteTexts } from "./scouts";
 import { recurringLintFor } from "./recurring-lint";
 import { sharedNoteLine, sharedNotesFor } from "./shared-notes";
 import { newBranchName } from "@/lib/sandbox";
-import { announceStack, holdForMerge, releaseWaiting, restack, stackBase, ticketBelow } from "./stack";
+import { announceStack, holdForMerge, releaseWaiting, restack, stackBase, stackOnOverlap, ticketBelow } from "./stack";
 import { mergeTarget, vcs } from "@/lib/vcs";
 import {
   commitAndPush,
@@ -52,7 +52,7 @@ import { askForScope, hasKeptWork, takeKeptWork, widenScope } from "./scope-requ
  * dispose the sandbox however it ends.
  */
 
-/** Stage 5 is Code Run, stage 6 is PR Opened. See docs/tasks/README.md. */
+/** Stage 5 is Code Run, stage 6 is PR Opened. */
 const STAGE_CODE_RUN = 5;
 const STAGE_PR_OPEN = 6;
 
@@ -231,6 +231,9 @@ async function codeTicket(
       });
       return;
     }
+    // An open pull request changing files this ticket works in: build on it
+    // rather than beside it, so the two cannot conflict (stackOnOverlap).
+    await stackOnOverlap(projectId, ticket, client, target.branch).catch(() => undefined);
     // Stacked on a prerequisite whose pull request is still open: built on
     // its branch, so this ticket need not wait for that one to merge.
     const below = await stackBase(projectId, ticket);

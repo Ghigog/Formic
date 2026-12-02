@@ -1,7 +1,7 @@
 import "server-only";
 
 import { repository } from "@/lib/db";
-import { classifyNotice, isStoppedByPerson, isUsageLimitStop } from "@/lib/domain/notice";
+import { classifyNotice, isStoppedByPerson, isUsageLimitStop, waitedOn } from "@/lib/domain/notice";
 import type { FormicEvent } from "@/lib/domain/events";
 import type { ColumnId, TicketStatus } from "@/lib/domain/status";
 import { postPmMessage } from "./pm-messages";
@@ -29,7 +29,8 @@ function stallOf(event: Pick<CardStatus, "status" | "blockedReason">): string | 
 /**
  * Tells the person in the board chat when a ticket stops on something only
  * they can resolve: an agent's question, a step that needs a human, or a
- * stall the agents gave up on. A usage-limit stop clears on its own, a stop
+ * stall the agents gave up on. A usage-limit stop and a wait on another card
+ * clear on their own, a stop
  * the person made themselves needs no telling, and a repeat of the same stop says nothing new. Never throws.
  */
 export async function reportStall(projectId: string, event: FormicEvent, seq?: number): Promise<void> {
@@ -60,6 +61,10 @@ export async function reportStall(projectId: string, event: FormicEvent, seq?: n
     };
     const notice = classifyNotice(stopped);
     if (!notice || isUsageLimitStop(stopped)) return;
+    // Waiting on another card or pull request ends on its own when that one
+    // merges. Whatever the person may decide about that card (starting a fix)
+    // is asked about that card, once, not again for each ticket behind it.
+    if (waitedOn(event.blockedReason)) return;
 
     // The PM wakes only when an agent asks it a question or the person writes to it.
     // A stall goes to the person as a notice; it never starts a PM turn (that spent

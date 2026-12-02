@@ -434,6 +434,34 @@ describe("a card's scout badge", () => {
   });
 });
 
+describe("a card's tokens in its column", () => {
+  const renderIn = (card: BoardCard) =>
+    renderInDnd(<Column id="todo" cards={[card]} extras={{}} view={EMPTY_VIEW} onViewChange={vi.fn()} onOpen={vi.fn()} />);
+  const enteredAt = "2026-03-05T14:30:00Z";
+
+  it("reads the compact total in the meta line", () => {
+    renderIn(makeCard({ status: "ready", enteredAt, columnTokens: { tokensIn: 100_000, tokensOut: 20_000, unreported: false } }));
+    const el = screen.getByText("120k tokens");
+    expect(el.className).toContain("text-[10px]");
+    expect(el.getAttribute("title")).toBeNull();
+  });
+
+  it("shows an Epic's tokens on its face", () => {
+    renderIn(makeCard({ kind: "epic", size: null, columnTokens: { tokensIn: 150_000, tokensOut: 32_400, unreported: false } }));
+    expect(screen.getByText("182.4k tokens")).toBeTruthy();
+  });
+
+  it("says when some work reported no tokens", () => {
+    renderIn(makeCard({ status: "ready", enteredAt, columnTokens: { tokensIn: 5, tokensOut: 5, unreported: true } }));
+    expect(screen.getByText("10 tokens").getAttribute("title")).toBe("Some work here reported no tokens");
+  });
+
+  it("shows nothing at zero", () => {
+    renderIn(makeCard({ status: "ready", enteredAt, columnTokens: { tokensIn: 0, tokensOut: 0, unreported: true } }));
+    expect(screen.queryByText(/tokens/)).toBeNull();
+  });
+});
+
 describe("a card's entry time", () => {
   const enteredAt = "2026-03-05T14:30:00Z";
   const renderIn = (id: "todo" | "done", card: BoardCard) =>
@@ -442,12 +470,20 @@ describe("a card's entry time", () => {
 
   it("shows the date and time, labelled as done, in Done", () => {
     renderIn("done", makeCard({ status: "merged", enteredAt }));
-    expect(screen.getByText(`Done ${short}`)).toBeTruthy();
+    expect(document.querySelector("time")?.textContent).toBe(`Done ${short}`);
+  });
+
+  it("wraps between its parts, keeping each whole", () => {
+    renderIn("done", makeCard({ status: "merged", enteredAt }));
+    const time = document.querySelector("time")!;
+    expect(time.className).not.toContain("whitespace-nowrap");
+    expect([...time.children].every((p) => p.className.includes("whitespace-nowrap"))).toBe(true);
+    expect(time.children.length).toBeGreaterThan(1);
   });
 
   it("holds the full timestamp in the title", () => {
     renderIn("todo", makeCard({ status: "ready", enteredAt }));
-    const el = screen.getByText(short);
+    const el = document.querySelector("time")!;
     expect(el.getAttribute("title")).toBe(new Date(enteredAt).toLocaleString("en-US", { dateStyle: "full", timeStyle: "long" }));
   });
 
@@ -604,6 +640,14 @@ describe("a child ticket row in an epic's To Do group", () => {
     expect(screen.getByText("EPIC-138-T3").className).toContain("whitespace-nowrap");
     expect(screen.getByText("A very long ticket title").className).toContain("line-clamp-2");
     expect(screen.getByText("5 SP")).toBeTruthy();
+  });
+
+  it("fits a narrow card: the group clips sideways and the row and its chips shrink and wrap", () => {
+    renderGroup(child());
+    const row = document.querySelector('[data-tid="c1"]')!;
+    expect(row.className).toContain("min-w-0");
+    expect(row.firstElementChild!.className).toContain("flex-wrap");
+    expect(row.closest(".scroll-area")!.className).toContain("overflow-x-hidden");
   });
 
   it("shows the advance arrow without mobile and moves the ticket without opening it", () => {

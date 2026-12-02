@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DISPLAY_RULE } from "@/lib/agents/prompts";
+import { DISPLAY_RULE, REVIEWER_BLOCKED_RULE, SHARED_CODE_RULE } from "@/lib/agents/prompts";
 
 import {
   STOPPED_BY_PERSON,
@@ -128,6 +128,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   resetEnvCache();
 });
+
+/** Claude Code's own report of a spent session limit, resetting at 18:30 UTC, then its closing words. */
+const LIMIT_EVENT = [
+  JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1790188200, rateLimitType: "five_hour", isUsingOverage: false }, uuid: "u", session_id: "s" }),
+  JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit · resets 6:30pm (UTC)", session_id: "s" }),
+].join("\n");
 
 describe("whyItFailed", () => {
   const url = "https://github.com/acme/widgets/actions/runs/7";
@@ -717,6 +723,24 @@ describe("taking a CLI agent's work", () => {
     expect(after.prNumber).toBeGreaterThan(0);
   });
 
+  it("lifts a stale out-of-usage mark once the agent's run succeeds", async () => {
+    const { job, staging } = await dispatched();
+    const presetId = (await repository().columnAgents(PROJECT)).in_progress!;
+    // Marked while the run was out: a misread log, or a limit long gone.
+    await repository().setPresetLimit(presetId, { until: new Date(Date.now() + 3_600_000), note: "Claude Code hit its usage limit." });
+    MockVcsClient.stage(staging, ["src/lib/feature/a.ts"], "T-1: stuff");
+    const before = (await repository().eventsAfter(PROJECT, 0)).length;
+
+    await completeCliRun(PROJECT, { job, mode: "implement", conclusion: "success", url: null });
+
+    expect((await repository().presetForRun(presetId))!.preset.limitedUntil).toBeNull();
+    const lifted = (await repository().eventsAfter(PROJECT, 0))
+      .slice(before)
+      .map((e) => e.payload as { type: string; presetId?: string; until?: string | null })
+      .filter((p) => p.type === "agent.limited");
+    expect(lifted).toEqual([expect.objectContaining({ presetId, until: null })]);
+  });
+
   it("opens the pull request from the staged work", async () => {
     const { ticket, job, staging } = await dispatched();
     const sha = MockVcsClient.stage(
@@ -851,9 +875,9 @@ describe("taking a CLI agent's work", () => {
     await completeCliRun(PROJECT, { job, mode: "implement", conclusion: "success", url: null });
 
     const after = (await repository().ticketDetail(ticket.id))!;
-    expect(after.status).toBe("blocked");
-    expect(after.blockedReason).toContain(".github/workflows/ci.yml");
-    expect(after.blockedReason).not.toContain(".formic/carry");
+    expect(after.status).toBe("queued");
+    expect(after.fileScope).toContain(".github/workflows/ci.yml");
+    expect(after.fileScope.join(" ")).not.toContain(".formic/carry");
   });
 
   describe("the coder's plan when its work is taken", () => {
@@ -907,7 +931,7 @@ describe("taking a CLI agent's work", () => {
     });
   });
 
-  it("keeps work outside the file scope on the ticket's branch and asks, when a running ticket uses the files", async () => {
+  it("keeps work outside the file scope on the ticket's branch and queues with the files, when a running ticket uses them", async () => {
     const { ticket, job, staging } = await dispatched();
     await runningIn(ticket.epicId, ["package.json"]);
     const sha = MockVcsClient.stage(staging, ["src/lib/feature/a.ts", "package.json"], "T-1: stuff");
@@ -915,8 +939,9 @@ describe("taking a CLI agent's work", () => {
     await completeCliRun(PROJECT, { job, mode: "implement", conclusion: "success", url: null });
 
     const after = (await repository().ticketDetail(ticket.id))!;
-    expect(after).toMatchObject({ status: "blocked", stalledIn: "todo", scopeRequest: ["package.json"] });
-    expect(after.blockedReason).toContain("package.json");
+    expect(after).toMatchObject({ status: "queued", stalledIn: null, scopeRequest: ["package.json"] });
+    expect(after.fileScope).toContain("package.json");
+    expect(after.blockedReason).toMatch(/^Waiting for /);
     expect(after.prNumber).toBeNull();
     const branches = MockVcsClient.runner().branches;
     expect(branches.get(after.branchName!)).toBe(sha);
@@ -947,7 +972,7 @@ describe("taking a CLI agent's work", () => {
         "2026-09-23T15:40:38.4614765Z ##[group]Run set -euo pipefail",
         "2026-09-23T15:40:38.4716567Z   PROMPT: Handle the rate limit",
         "2026-09-23T15:40:38.4744084Z ##[endgroup]",
-        "2026-09-23T15:41:32.5220071Z You've hit your session limit · resets 6:30pm (UTC)",
+        `2026-09-23T15:41:32.5220071Z ${LIMIT_EVENT}`,
         "2026-09-23T15:41:32.7166259Z ##[error]Process completed with exit code 1.",
       ].join("\n"),
     );
@@ -968,7 +993,7 @@ describe("taking a CLI agent's work", () => {
     const url = "https://github.com/acme/widgets/actions/runs/3";
     MockVcsClient.runner().logs.set(
       url,
-      ["2026-09-23T15:41:32.5220071Z You've hit your session limit · resets 6:30pm (UTC)", "##[error]Process completed with exit code 1."].join("\n"),
+      [`2026-09-23T15:41:32.5220071Z ${LIMIT_EVENT}`, "##[error]Process completed with exit code 1."].join("\n"),
     );
     const make = (name: string) =>
       savePreset({ name, provider: "claude-code", model: "", prompt: "x", secretName: "SHARED_TOKEN", ownerId: "u1" });
@@ -1048,7 +1073,7 @@ describe("taking a CLI agent's work", () => {
         "2026-09-23T15:40:38.4614765Z ##[group]Run set -euo pipefail",
         "2026-09-23T15:40:38.4716567Z   PROMPT: Handle the rate limit",
         "2026-09-23T15:40:38.4744084Z ##[endgroup]",
-        "2026-09-23T15:41:32.5220071Z You've hit your session limit · resets 6:30pm (UTC)",
+        `2026-09-23T15:41:32.5220071Z ${LIMIT_EVENT}`,
         "2026-09-23T15:41:32.7166259Z ##[error]Process completed with exit code 1.",
       ].join("\n"),
     );
@@ -1319,6 +1344,38 @@ describe("a CLI agent resolving a conflict", () => {
     expect(MockVcsClient.runner().recordedMerges.size).toBe(0);
   });
 
+  it("takes a review fix's files outside the scope in when nothing running uses them, as for the Coder", async () => {
+    const { ticket, job } = await conflicted();
+    MockVcsClient.stage(`${STAGING_PREFIX}${job}`, ["src/lib/feature/a.ts", "e2e/feature.spec.ts"], "T-1: fix the test too");
+
+    await completeCliRun(PROJECT, { job, mode: "fix", conclusion: "success", url: null });
+
+    const after = (await repository().ticketDetail(ticket.id))!;
+    expect(after.status).not.toBe("blocked");
+    expect(after.blockedReason ?? "").not.toContain("Out of scope");
+    expect(after.fileScope).toContain("e2e/feature.spec.ts");
+  });
+
+  it("holds a review fix whose files a running ticket uses, and asks for them, rather than stop the card", async () => {
+    const { ticket, job } = await conflicted();
+    const repo = repository();
+    const [other] = await repo.createTickets([
+      { epicId: ticket.epicId, key: "T-9", title: "Other", description: "d", acceptanceCriteria: ["c"], fileScope: ["e2e/feature.spec.ts"], size: "M", position: 9, dependsOnKeys: [] },
+    ]);
+    await repo.updateTicket(other!.id, { status: "running" });
+    const before = MockVcsClient.runner().branches.get("formic/t-1-abc");
+    MockVcsClient.stage(`${STAGING_PREFIX}${job}`, ["src/lib/feature/a.ts", "e2e/feature.spec.ts"], "T-1: fix the test too");
+
+    await completeCliRun(PROJECT, { job, mode: "fix", conclusion: "success", url: null });
+
+    const after = (await repo.ticketDetail(ticket.id))!;
+    expect(after.status).toBe("queued");
+    expect(after.scopeRequest).toEqual(["e2e/feature.spec.ts"]);
+    expect(after.blockedReason ?? "").not.toContain("Out of scope");
+    // Nothing was pushed to the pull request's branch.
+    expect(MockVcsClient.runner().branches.get("formic/t-1-abc")).toBe(before);
+  });
+
   it("reads which commit a run merged in from its trailer", () => {
     const sha = "a".repeat(40);
     expect(mergedFrom([`T-1: x\n\nbody\n\nFormic-Merged: ${sha}\n`])).toBe(sha);
@@ -1431,6 +1488,9 @@ describe("a CLI agent fixing red CI", () => {
       maxAttempts: 3,
     });
     expect(prompt).toContain(DISPLAY_RULE);
+    // The same rules as an agent run on the server.
+    expect(prompt).toContain(SHARED_CODE_RULE);
+    expect(prompt).toContain(REVIEWER_BLOCKED_RULE);
     expect(prompt).toContain("- Seed the test (1 pt): waiting for the person");
     expect(prompt).toContain("- Old idea (2 pt): dismissed");
 

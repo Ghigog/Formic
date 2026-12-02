@@ -20,7 +20,7 @@ vi.mock("@/lib/coder/pipeline", () => ({ runCoderAgent: vi.fn(), stallTicket: vi
 vi.mock("@/lib/events/bus", () => ({ publish: vi.fn() }));
 vi.mock("@/lib/fixtures/board", () => ({ FIXTURE_CARDS: [], FIXTURE_TICKET_DETAILS: {} }));
 
-const { advanceQueens, applyTransition, canRetryEpic, createBacklogItem, archiveEpic, createTodoItem, deleteEpic, restoreEpic, generateShowcase, redraftTicket, retryEpic } = await import(
+const { advanceQueens, applyTransition, canRetryEpic, createBacklogItem, archiveEpic, createTodoItem, placeholderTitle, deleteEpic, restoreEpic, generateShowcase, redraftTicket, retryEpic } = await import(
   "./service"
 );
 const { repository } = await import("@/lib/db");
@@ -403,36 +403,63 @@ describe("applyTransition into In Progress with no agent", () => {
 });
 
 describe("applyTransition into a column whose agent is out of usage", () => {
-  it("lands the card, marked with when the agent is back", async () => {
-    const epic = makeCard({ kind: "epic", status: "specified", size: null });
-    seedMemory([epic]);
-    const repo = repository();
-    const preset = await repo.savePreset({
+  async function limit(column: "todo" | "in_progress") {
+    const preset = await repository().savePreset({
       name: "Claude (work)",
       provider: "claude-code",
       model: "",
       prompt: "",
       apiKeyCipher: null,
     });
-    await repo.setColumnAgent(PROJECT, "todo", preset.id);
-    await repo.setPresetLimit(preset.id, { until: new Date(Date.now() + 3_600_000), note: "limit" });
+    await repository().setColumnAgent(PROJECT, column, preset.id);
+    await repository().setPresetLimit(preset.id, { until: new Date(Date.now() + 3_600_000), note: "limit" });
+  }
+  const drop = (card: ReturnType<typeof makeCard>, from: "backlog" | "todo", to: "todo" | "in_progress") =>
+    applyTransition(PROJECT, { cardId: card.id, kind: card.kind, from, to, position: 1, actor: "user" });
 
-    const result = await applyTransition(PROJECT, {
-      cardId: epic.id,
-      kind: "epic",
-      from: "backlog",
-      to: "todo",
-      position: 1,
-      actor: "user",
-    });
+  it("holds an Epic dropped in To Do on the usage-limit clock", async () => {
+    const epic = makeCard({ kind: "epic", status: "specified", size: null });
+    seedMemory([epic]);
+    await limit("todo");
 
-    expect(result).toMatchObject({ ok: true, status: "specified" });
-    expect(result.ok ? result.problem : "").toContain("Claude (work) is out of usage until");
+    const result = await drop(epic, "backlog", "todo");
+
+    expect(result).toEqual({ ok: true, status: "blocked", runId: null });
     expect(await repository().cardById(epic.id)).toMatchObject({
-      status: "specified",
-      misplacedIn: "todo",
+      status: "blocked",
+      stalledIn: "todo",
+      misplacedIn: null,
     });
+    expect((await repository().cardById(epic.id))?.blockedReason).toContain("Claude (work) is out of usage until");
     expect(launched).toEqual([]);
+  });
+
+  it("holds a ticket dropped in In Progress there, starting no agent", async () => {
+    const ticket = makeCard({ status: "ready" });
+    seedMemory([ticket]);
+    await limit("in_progress");
+
+    const result = await drop(ticket, "todo", "in_progress");
+
+    expect(result).toEqual({ ok: true, status: "blocked", runId: null });
+    expect(await repository().cardById(ticket.id)).toMatchObject({
+      status: "blocked",
+      stalledIn: "in_progress",
+      misplacedIn: null,
+    });
+    expect((await repository().cardById(ticket.id))?.blockedReason).toContain(" is out of usage until ");
+    expect(launched).toEqual([]);
+  });
+
+  it("still tells a needsHuman ticket it is for the person", async () => {
+    const ticket = makeCard({ status: "ready", needsHuman: "Add the API key." });
+    seedMemory([ticket]);
+    await limit("in_progress");
+
+    const result = await drop(ticket, "todo", "in_progress");
+
+    expect(result.ok ? result.problem : "").toContain("is for you, not an agent");
+    expect(await repository().cardById(ticket.id)).toMatchObject({ status: "ready", misplacedIn: "in_progress" });
   });
 });
 
@@ -742,7 +769,46 @@ describe("createBacklogItem", () => {
   });
 });
 
+describe("placeholderTitle", () => {
+  it("takes the heading of a structured request", () => {
+    expect(placeholderTitle("## Fix the footer link\n\n- It points at the old docs\n- Update the href", "x")).toBe("Fix the footer link");
+  });
+
+  it("strips a leading Title: label, with or without a heading marker", () => {
+    expect(placeholderTitle("Title: Add a retry button to failed runs\n\nMore.", "x")).toBe("Add a retry button to failed runs");
+    expect(placeholderTitle("# title:Add a retry button", "x")).toBe("Add a retry button");
+  });
+
+  it("cuts a long request at a word boundary with an ellipsis", () => {
+    const request = "Make the board columns remember their scroll position when a person switches between projects and back again";
+    const title = placeholderTitle(request, "x");
+    expect(title.length).toBeLessThanOrEqual(80);
+    expect(title.endsWith("…")).toBe(true);
+    const head = title.slice(0, -1);
+    expect(request.startsWith(head)).toBe(true);
+    expect(request[head.length]).toBe(" ");
+  });
+
+  it("hard-cuts a single over-long word", () => {
+    expect(placeholderTitle("a".repeat(100), "x")).toBe(`${"a".repeat(79)}…`);
+  });
+
+  it("falls back when nothing is left", () => {
+    expect(placeholderTitle("#", "New ticket")).toBe("New ticket");
+    expect(placeholderTitle("Title:", "New ticket")).toBe("New ticket");
+  });
+
+  it("leaves a short request as before", () => {
+    expect(placeholderTitle("Fix the broken footer link.", "x")).toBe("Fix the broken footer link");
+  });
+});
+
 describe("createTodoItem", () => {
+  it("stores a clean title for a structured request", async () => {
+    const card = await createTodoItem(PROJECT, "Title: Add a retry button to failed runs\n\nIt should retry.");
+    expect(card.title).toBe("Add a retry button to failed runs");
+  });
+
   it("creates a blocked, detached ticket under a standalone holder Epic and drafts it", async () => {
     const card = await createTodoItem(PROJECT, "  Fix the broken footer link.  ");
 

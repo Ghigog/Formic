@@ -18,6 +18,7 @@ import type {
 import type { PlanStep } from "@/lib/domain/entities";
 import type { Prd } from "@/lib/domain/entities";
 import type { AgentQuestion } from "@/lib/domain/question";
+import type { Mockup } from "@/lib/domain/mockup";
 import type { Workspace } from "@/lib/sandbox/workspace";
 
 /**
@@ -58,13 +59,20 @@ function titleFrom(raw: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** A mock asked for a mockup returns this one; any other instruction gets none. */
+const MOCK_MOCKUP: Mockup = {
+  fidelity: "lo-fi",
+  html: "<!doctype html><html><body><h1>Mockup</h1><section>Desktop view</section><section>Phone view</section></body></html>",
+};
+const asksForMockup = (text: string | undefined) => /\bmockup\b/i.test(text ?? "");
+
 export class MockProductAgent implements ProductAgent {
   async draftPrd(
     ctx: AgentContext,
     input: { epicId: string; rawRequest: string; attachments: AgentAttachment[] },
   ): Promise<
     AgentOutcome<
-      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[] }
+      | { kind: "prd"; title: string; prd: Prd; questions?: AgentQuestion[]; mockup?: Mockup }
       | { kind: "reroute"; reason: string; ticket: DraftTicket }
     >
   > {
@@ -147,15 +155,15 @@ export class MockProductAgent implements ProductAgent {
         ]
       : undefined;
 
-    return { ok: true, value: { kind: "prd", title, prd, ...(questions && { questions }) }, usage: MOCK_USAGE };
+    return { ok: true, value: { kind: "prd", title, prd, ...(questions && { questions }), ...(asksForMockup(input.rawRequest) && { mockup: MOCK_MOCKUP }) }, usage: MOCK_USAGE };
   }
 }
 
 export class MockArchitectAgent implements ArchitectAgent {
   async decompose(
     ctx: AgentContext,
-    input: { epicId: string; title: string; prd: Prd; repoTree: string[] },
-  ): Promise<AgentOutcome<DraftTicket[]>> {
+    input: { epicId: string; title: string; prd: Prd; repoTree: string[]; request?: string; instructions?: string[] },
+  ): Promise<AgentOutcome<DraftTicket[]> & { mockup?: Mockup }> {
     const steps = ["Reading PRD", "Mapping file boundaries", "Building DAG"];
     for (const [i, label] of steps.entries()) {
       ctx.emit({
@@ -222,7 +230,8 @@ export class MockArchitectAgent implements ArchitectAgent {
       },
     ];
 
-    return { ok: true, value: tickets, usage: MOCK_USAGE };
+    const asked = [input.request, ...(input.instructions ?? [])].some(asksForMockup);
+    return { ok: true, value: tickets, ...(asked && { mockup: MOCK_MOCKUP }), usage: MOCK_USAGE };
   }
 
   async draftTicket(

@@ -1,0 +1,110 @@
+name: Deploy
+
+# Manual only: Actions → Deploy → Run workflow, with main selected. Never add
+# another trigger, with one exception: a merge that changes the agent workflow
+# deploys itself. The server checks that file against its own copy before
+# every agent run, so a server still on the old code would open a setup pull
+# request putting the old workflow back, and agents stop until a deploy.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/formic-agent.yml]
+
+# One deploy at a time; a second click waits, never cancels one mid-flight.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  main-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Deploy runs from main only; this run is on $GITHUB_REF_NAME."
+            exit 1
+          fi
+
+  # Every CI check but audit, on this commit, before anything ships.
+  checks:
+    needs: main-only
+    uses: ./.github/workflows/ci.yml
+    with:
+      deploy: true
+
+  # With the DEPLOY_HOST variable set it deploys to the server (deploy/server,
+  # docs/aws.md, docs/google-cloud.md); without it, to Vercel. vercel.json
+  # turns off Vercel's own Git deploy, so this is the only path to production.
+  deploy:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Server: build here (it has too little memory to build), ship the
+      # result, and let the server migrate and switch to it. deploy.sh rolls
+      # back if the new release never reports its commit on /api/health.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: env.DEPLOY_HOST != ''
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build for the server
+        if: env.DEPLOY_HOST != ''
+        run: |
+          npm ci
+          npm run build
+          tar --exclude=./.git --exclude=./.next/cache -czf "$RUNNER_TEMP/release.tgz" .
+      - name: Deploy to the server
+        if: env.DEPLOY_HOST != ''
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "::error::DEPLOY_SSH_KEY secret is not set, so main can't deploy."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          ssh_() { ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 "formic@$DEPLOY_HOST" "$@"; }
+          ssh_ "cat > /opt/formic/releases/$GITHUB_SHA.tgz" < "$RUNNER_TEMP/release.tgz"
+          ssh_ "cat > /opt/formic/deploy.sh" < deploy/server/deploy.sh
+          ssh_ "bash /opt/formic/deploy.sh $GITHUB_SHA"
+      - name: Remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy
+
+      - name: Check the Vercel secrets are set
+        if: env.DEPLOY_HOST == ''
+        run: |
+          for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!v}" ]; then
+              echo "::error::$v secret is not set, so main can't deploy."
+              exit 1
+            fi
+          done
+      # Builds on Vercel with the project's own env vars, as the Git
+      # integration did, and carries this commit's SHA for /api/health.
+      # Pinned, and its download cached, so a deploy does not fetch the CLI
+      # (or pick up a new release) every time. Dependabot does not track this.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.DEPLOY_HOST == ''
+        with:
+          path: ~/.npm
+          key: vercel-cli-${{ runner.os }}-61.1.0
+      - if: env.DEPLOY_HOST == ''
+        run: npx --yes vercel@61.1.0 deploy --prod --yes --token "$VERCEL_TOKEN"

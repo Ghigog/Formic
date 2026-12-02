@@ -96,6 +96,18 @@ describe("checkFollowUps", () => {
   it("is empty for anything but a list", () => {
     expect(checkFollowUps(null)).toEqual([]);
   });
+
+  it("keeps the files and the done-when an agent names, and drops empty ones", () => {
+    expect(
+      checkFollowUps([
+        { title: "Fix the burst test", why: "w", points: 2, need: "needed", scope: [" ./src/lib/board/busy-board.test.ts ", ""], done: " It passes in any order. " },
+        { title: "No files", why: "w", points: 1, scope: [], done: "" },
+      ]),
+    ).toEqual([
+      { title: "Fix the burst test", why: "w", points: 2, need: "needed", scope: ["src/lib/board/busy-board.test.ts"], done: "It passes in any order." },
+      { title: "No files", why: "w", points: 1, need: "nice" },
+    ]);
+  });
 });
 
 describe("mergeFollowUps", () => {
