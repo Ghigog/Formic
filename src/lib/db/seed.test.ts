@@ -62,7 +62,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("seedDemoBoard on Postgres", () 
           key: c.key,
           kind: c.kind,
           column: columnOf(c),
-          epic: c.epicId ? key.get(c.epicId) : null,
+          // A standalone ticket's holder Epic is never a card: it shows alone.
+          epic: (c.epicId && key.get(c.epicId)) ?? null,
           dependsOn: c.dependsOn.map((d) => key.get(d)).sort(),
         }))
         .sort((a, b) => a.key.localeCompare(b.key));

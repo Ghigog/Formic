@@ -57,17 +57,16 @@ test("a drag from inside a PM message stays inside the thread", async ({
     return {
       text: sel.toString(),
       anchorInside: thread.contains(sel.anchorNode),
-      // Nothing but PM messages is highlighted. The focus node itself may sit
+      // Nothing outside the thread is highlighted. The focus node itself may sit
       // in unselectable chrome when the drag runs off the end of the thread,
-      // so judge by the selected text, not by where the focus is reported.
-      onlyMessages:
-        sel
-          .toString()
-          .replace(
-            /Answer number \d+\. The PM explains this part of the repository at some length\./g,
-            "",
-          )
-          .trim() === "",
+      // so judge by the selected text, not by where the focus is reported. The
+      // thread is more than messages: a board with questions lists them in it.
+      onlyThread: sel
+        .toString()
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .every((line) => (thread as HTMLElement).innerText.includes(line)),
       hasHeader: /Clear/.test(sel.toString()),
       attr: document.documentElement.hasAttribute("data-pm-selecting"),
       nodes: frag.childNodes.length,
@@ -75,7 +74,7 @@ test("a drag from inside a PM message stays inside the thread", async ({
   });
   expect(result.text.length).toBeGreaterThan(0);
   expect(result.anchorInside).toBe(true);
-  expect(result.onlyMessages).toBe(true);
+  expect(result.onlyThread).toBe(true);
   expect(result.hasHeader).toBe(false);
   expect(result.attr).toBe(false);
   await expect(
