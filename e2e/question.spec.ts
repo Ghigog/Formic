@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { card, gotoBoard } from "./board";
+import { card, gotoBoard, idForKey } from "./board";
 
 /**
  * A card an agent is waiting on shows as a plum "Question" (never a red
@@ -16,7 +16,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("an Epic's question opens as a plum banner with the questions and their reasons", async ({ page }) => {
-  await page.locator('[data-tid="epic-5"] h3 button').first().click();
+  const epic = await idForKey(page, "EPIC-6");
+  await page.locator(`[data-tid="${epic}"] h3 button`).first().click();
   const dialog = page.getByRole("dialog", { name: "Epic detail" });
   const banner = dialog.locator('[role="alert"][data-severity="question"]');
 
@@ -42,7 +43,7 @@ test("an Epic's question opens as a plum banner with the questions and their rea
 });
 
 test("a ticket with a question reads Question: plum notice and badge on the board, plum dot on its chip", async ({ page }) => {
-  const ticket = card(page, "prot-9");
+  const ticket = card(page, await idForKey(page, "PROT-09"));
   await expect(ticket).toBeVisible();
 
   const notice = ticket.getByTestId("card-notice");
@@ -63,11 +64,11 @@ test("a ticket with a question reads Question: plum notice and badge on the boar
 });
 
 test("a ticket that needs authorization stays yellow and a failed one stays red", async ({ page }) => {
-  const needs = card(page, "prot-10").getByTestId("card-notice");
+  const needs = card(page, await idForKey(page, "PROT-10")).getByTestId("card-notice");
   await expect(needs).toHaveAttribute("data-severity", "alert");
   await expect(needs).toContainText("Needs authorization");
 
-  const failed = card(page, "prot-11").getByTestId("card-notice");
+  const failed = card(page, await idForKey(page, "PROT-11")).getByTestId("card-notice");
   await expect(failed).toHaveAttribute("data-severity", "warning");
   await expect(failed).toContainText("Failed");
 });
