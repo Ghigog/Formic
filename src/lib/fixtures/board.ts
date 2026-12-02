@@ -166,6 +166,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
   }),
   card({
     id: "prot-9",
+    epicId: "epic-5",
     createdAt: daysAgo(2),
     updatedAt: daysAgo(0.5),
     key: "PROT-09",
@@ -184,6 +185,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
   }),
   card({
     id: "prot-10",
+    epicId: "epic-5",
     createdAt: daysAgo(2),
     updatedAt: daysAgo(0.5),
     key: "PROT-10",
@@ -198,6 +200,7 @@ export const FIXTURE_CARDS: BoardCard[] = [
   }),
   card({
     id: "prot-11",
+    epicId: "epic-5",
     createdAt: daysAgo(2),
     updatedAt: daysAgo(0.5),
     key: "PROT-11",
