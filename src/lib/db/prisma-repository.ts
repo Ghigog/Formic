@@ -2610,6 +2610,13 @@ export class PrismaRepository implements Repository {
     return row ? toAssistantMessage(row) : null;
   }
 
+  async dropQueuedReplies(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await prisma().assistantMessage.deleteMany({
+      where: { id: { in: ids }, role: "assistant", status: "pending", runnerJob: null },
+    });
+  }
+
   async lastAssistantAnswer(projectId: string): Promise<AssistantMessage | null> {
     const row = await prisma().assistantMessage.findFirst({
       where: { projectId, role: "assistant", status: { not: "pending" } },

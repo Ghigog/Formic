@@ -93,3 +93,31 @@ export function threadOrder<T extends Threaded>(messages: readonly T[]): T[] {
   close();
   return out;
 }
+
+type Queued = Threaded & { id: string; status: "done" | "pending" | "failed" };
+
+/**
+ * The PM replies queued behind each other, read as one turn. `messages` are in
+ * the order written; from the earliest pending reply, every PM reply still
+ * pending, each after a further message from the person (notices aside),
+ * belongs to the same batch. The last answers all of them, so the PM reads a burst of
+ * messages together instead of one turn per message. A guest's reply or a
+ * finished one ends the batch: the order of speakers is kept.
+ */
+export function queuedBatch(messages: readonly Queued[]): { answer: string; drop: string[] } | null {
+  const start = messages.findIndex((m) => m.role === "assistant" && m.status === "pending");
+  if (start < 0) return null;
+  const replies: string[] = [];
+  let asked = true;
+  for (const m of messages.slice(start)) {
+    const kind = kindOf(m);
+    if (kind === "person") asked = true;
+    if (kind === "person" || kind === "notice") continue;
+    // A reply joins only for a message of its own: two replies to one message stay two.
+    if (kind !== "pm" || m.status !== "pending" || !asked) break;
+    replies.push(m.id);
+    asked = false;
+  }
+  if (replies.length === 0) return null;
+  return { answer: replies.at(-1)!, drop: replies.slice(0, -1) };
+}

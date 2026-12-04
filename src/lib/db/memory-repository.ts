@@ -2570,6 +2570,14 @@ export class MemoryRepository implements Repository {
     return found ? { ...found } : null;
   }
 
+  async dropQueuedReplies(ids: string[]): Promise<void> {
+    const drop = new Set(ids);
+    const s = store();
+    s.assistant = s.assistant.filter(
+      (m) => !(drop.has(m.id) && m.role === "assistant" && m.status === "pending" && !m.runnerJob),
+    );
+  }
+
   async lastAssistantAnswer(projectId: string): Promise<AssistantMessage | null> {
     const found = store()
       .assistant.filter((m) => m.projectId === projectId && m.role === "assistant" && m.status !== "pending")

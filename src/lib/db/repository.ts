@@ -1374,6 +1374,8 @@ export interface ConversationRepository {
   assistantMessage(id: string): Promise<AssistantMessage | null>;
   /** The oldest pending assistant message (of one role, if given), or null. */
   pendingAssistantMessage(projectId: string, role?: "user" | "assistant"): Promise<AssistantMessage | null>;
+  /** Removes replies that are still pending and never started; one that started is kept. */
+  dropQueuedReplies(ids: string[]): Promise<void>;
   /** The newest assistant answer that is not pending, or null. */
   lastAssistantAnswer(projectId: string): Promise<AssistantMessage | null>;
   addAssistantMessage(input: {

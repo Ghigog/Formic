@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { kindOf, noticeEvent, threadOrder } from "./chat";
+import { kindOf, noticeEvent, queuedBatch, threadOrder } from "./chat";
 
 type M = { id: string; role: "user" | "assistant"; speaker?: string; kind?: string; createdAt?: string };
 
@@ -50,5 +50,32 @@ describe("threadOrder", () => {
 
   it("keeps notices with no question before them in place", () => {
     expect(ids([notice("n1"), notice("n2"), pm("r")])).toEqual(["n1", "n2", "r"]);
+  });
+});
+
+describe("queuedBatch", () => {
+  type Q = M & { status: "done" | "pending" | "failed" };
+  const done = (m: M): Q => ({ ...m, status: "done" });
+  const waiting = (m: M): Q => ({ ...m, status: "pending" });
+
+  it("answers a burst of messages with the last reply queued for it", () => {
+    const batch = queuedBatch([
+      done(person("p1")), done(pm("r1")),
+      done(person("p2")), waiting(pm("r2")),
+      done(person("p3")), done(notice("n1")), waiting(pm("r3")),
+      done(person("p4")), waiting(pm("r4")),
+    ]);
+    expect(batch).toEqual({ answer: "r4", drop: ["r2", "r3"] });
+  });
+
+  it("keeps a guest's turn and two replies to one message in order", () => {
+    expect(queuedBatch([done(person("p1")), waiting(pm("r1")), waiting(guest("g1")), done(person("p2")), waiting(pm("r2"))]))
+      .toEqual({ answer: "r1", drop: [] });
+    expect(queuedBatch([done(person("p1")), waiting(pm("r1")), waiting(pm("r2"))])).toEqual({ answer: "r1", drop: [] });
+  });
+
+  it("has nothing to batch when no PM reply is first in the queue", () => {
+    expect(queuedBatch([done(person("p1")), done(pm("r1"))])).toBeNull();
+    expect(queuedBatch([done(person("p1")), waiting(guest("g1")), waiting(pm("r1"))])).toBeNull();
   });
 });

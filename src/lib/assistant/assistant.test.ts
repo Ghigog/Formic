@@ -279,6 +279,25 @@ describe("the chat's queue", () => {
     expect(launched.map((l) => l.label)).toEqual([`assistant answer ${second!.id}`, `assistant answer ${third!.id}`]);
   });
 
+  it("answers messages sent while the PM works in one turn that reads them all", async () => {
+    await useAgent("groq");
+    fakeProvider([{ role: "assistant", content: "First." }]);
+    const [first] = await askSpeakers("the login button is grey", ["assistant"]);
+    const [second] = await askSpeakers("the footer link 404s", ["assistant"]);
+    const [third] = await askSpeakers("search ignores accents", ["assistant"]);
+
+    await answer(PROJECT, first!.id);
+
+    expect(launched.map((l) => l.label)).toEqual([`assistant answer ${third!.id}`]);
+    expect(await reload(second!.id)).toBeNull();
+    const sent = fakeProvider([{ role: "assistant", content: "Logged both." }]);
+    await launched[0]!.work();
+    const said = JSON.stringify(sent[0]!.messages);
+    expect(said).toContain("the footer link 404s");
+    expect(said).toContain("search ignores accents");
+    expect(await reload(third!.id)).toMatchObject({ status: "done", content: "Logged both." });
+  });
+
   it("stops a queued reply without starting the running one again", async () => {
     await useAgent("groq");
     const [first, second] = await askSpeakers("hi", ["assistant", "assistant"]);

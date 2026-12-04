@@ -42,7 +42,7 @@ import type { AgentRole } from "@/lib/domain/entities";
 import { DESIGN_RULE, ENGINEERING_PRACTICES, TICKET_TEMPLATE } from "@/lib/agents/prompts";
 import { askedIn, isQuestion, PM_ANSWER_PREFIX } from "@/lib/domain/question";
 import type { BoardCard } from "@/lib/domain/entities";
-import { kindOf, noticeEvent, threadOrder } from "@/lib/domain/chat";
+import { kindOf, noticeEvent, queuedBatch, threadOrder } from "@/lib/domain/chat";
 import { attemptOfJob } from "@/lib/runner/workflow";
 import { finishSessionTurn, startSessionTurn, stopSessionTurn, type TurnOutcome } from "./session";
 
@@ -58,6 +58,8 @@ import { finishSessionTurn, startSessionTurn, stopSessionTurn, type TurnOutcome 
  */
 
 const MAX_TURNS = 16;
+/** How far back a queue of replies is looked for; far more than anyone types while the PM works. */
+const QUEUE_LOOKBACK = 100;
 /** The answer stops itself here, inside the route's maxDuration, so the message never stays pending. */
 export const MAX_ANSWER_MS = CHAT_ANSWER_BUDGET_MS;
 const MAX_FILES_LISTED = 400;
@@ -574,10 +576,23 @@ async function finish(
  * Starts the earliest reply still pending. Called when an answer finishes,
  * fails or is stopped, so the replies queued behind it go one at a time and
  * in order: the one answering is never pending-and-unfinished when this runs.
+ * PM replies queued back to back are one turn (queuedBatch): the PM catches
+ * up on everything the person wrote meanwhile and answers it all at once.
  */
 export async function startNext(projectId: string): Promise<void> {
-  const next = await repository().pendingAssistantMessage(projectId, "assistant");
-  if (next) launch(() => answer(projectId, next.id), `assistant answer ${next.id}`);
+  const repo = repository();
+  const next = await repo.pendingAssistantMessage(projectId, "assistant");
+  if (!next) return;
+  const { messages } = await repo.assistantMessages(projectId, { limit: QUEUE_LOOKBACK });
+  // Only a batch that starts at the earliest pending reply keeps the queue in order.
+  const found = queuedBatch(messages);
+  const batch = found && (found.drop[0] ?? found.answer) === next.id ? found : null;
+  if (batch?.drop.length) {
+    await repo.dropQueuedReplies(batch.drop);
+    await publish(projectId, { type: "assistant.message", messageId: batch.answer });
+  }
+  const id = batch?.answer ?? next.id;
+  launch(() => answer(projectId, id), `assistant answer ${id}`);
 }
 
 /**

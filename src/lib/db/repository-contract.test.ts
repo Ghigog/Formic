@@ -137,6 +137,18 @@ function contract(name: string, make: () => Repository) {
       expect(messages.map((m) => m.kind)).toEqual(["person", "pm", "guest", "notice"]);
     });
 
+    it("drops only queued replies that never started", async () => {
+      const p = await repo.ensureProject({ ownerId: null, repoFullName: `acme/${randomUUID()}`, baseBranch: "main" });
+      const queued = await repo.addAssistantMessage({ projectId: p.id, role: "assistant", content: "", status: "pending" });
+      const started = await repo.addAssistantMessage({ projectId: p.id, role: "assistant", content: "", status: "pending" });
+      await repo.updateAssistantMessage(started.id, { runnerJob: "job-1" });
+      const answered = await repo.addAssistantMessage({ projectId: p.id, role: "assistant", content: "hello" });
+      await repo.dropQueuedReplies([queued.id, started.id, answered.id]);
+      expect(await repo.assistantMessage(queued.id)).toBeNull();
+      expect(await repo.assistantMessage(started.id)).not.toBeNull();
+      expect(await repo.assistantMessage(answered.id)).not.toBeNull();
+    });
+
     it("adds host usage per day and totals it from a given day on", async () => {
       // A random year far in the past, so this case meets neither a real
       // deployment's days nor an earlier run's on a database that is kept.
