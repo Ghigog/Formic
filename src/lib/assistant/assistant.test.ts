@@ -439,7 +439,7 @@ describe("the PM, relaying questions", () => {
       status: "blocked",
       stalledIn: "backlog",
       stage: 2,
-      reason: questionReason("The Product Agent", [{ question: "Should a tap ever ring it?", why: "Misclicks." }]),
+      reason: questionReason("The Product Agent", [{ question: "Should a tap ever ring it?", why: "Misclicks.", proposal: "", because: "" }]),
     });
     await useAgent("groq");
     const sent = fakeProvider([

@@ -96,6 +96,8 @@ export const DESIGN_TICKET = {
     question:
       "How should this product look and feel? Describe it in your own words: the mood, products you admire, colours, type, how things should move and sound. Rough is fine; the agents will shape it.",
     why: "Every screen the agents build will follow it, so features look like they belong.",
+    proposal: "Let the Designer draft it from what the code already does, and you change what you don't like.",
+    because: "A draft is quicker to react to than a blank page.",
   },
 };
 

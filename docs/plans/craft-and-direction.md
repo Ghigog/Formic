@@ -103,6 +103,8 @@ prompts, custom or not.
       beside their draft, the Coder and the Reviewer in `finish` (or a
       "Question for you:" summary section on a CLI agent). A question always
       waits; an agent that can carry on decides for itself and says so.
+      Each carries the agent's proposal and because, and may object
+      (`docs/plans/dialogue-first.md`).
 - [x] A waiting question pauses the card; the person answers in the card's chat
       and the answer resumes the work.
 - [x] Product Agent interviews before a PRD: at most two or three sharp

@@ -16,6 +16,12 @@ export const MAX_QUESTIONS = 3;
 export const agentQuestionSchema = z.object({
   question: z.string().min(1).describe("The question, in plain words the person can answer in a sentence."),
   why: z.string().describe("Why the answer changes what gets built, in one short line."),
+  proposal: z.string().min(1).describe("What you would do, as one answer the person can accept with a yes. Never ask without one."),
+  because: z.string().min(1).describe("Why you would do that, in one short line."),
+  objection: z
+    .string()
+    .optional()
+    .describe("Only when the person asked for something you think is a mistake: what is wrong with it, plainly. They decide."),
   mockupOffer: z
     .boolean()
     .optional()
@@ -84,8 +90,21 @@ export function questionReason(asker: string, questions: readonly AgentQuestion[
     `${QUESTION_LINE}${first!.question.trim()}`,
     `${asker} is waiting for your answer. Reply in this card's chat and the work carries on with it.`,
     "",
-    ...asked.map((q, i) => `${asked.length > 1 ? `${i + 1}. ` : ""}${q.question.trim()}${q.why.trim() ? `\n   Why: ${q.why.trim()}` : ""}${q.mockupOffer ? `\n${MOCKUP_OFFERED}` : ""}`),
+    ...asked.map((q, i) =>
+      [
+        `${asked.length > 1 ? `${i + 1}. ` : ""}${q.question.trim()}`,
+        ...labelled("Why", q.why),
+        ...labelled("Proposal", q.proposal),
+        ...labelled("Because", q.because),
+        ...labelled("Objection", q.objection),
+        ...(q.mockupOffer ? [MOCKUP_OFFERED] : []),
+      ].join("\n"),
+    ),
   ].join("\n");
+}
+
+function labelled(label: string, text: string | undefined): string[] {
+  return text?.trim() ? [`   ${label}: ${text.trim()}`] : [];
 }
 
 const SUMMARY_HEADER = /^\s*#*\s*questions? for you\s*:?\s*$/i;
@@ -93,7 +112,8 @@ const SUMMARY_ITEM = /^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$/;
 
 /**
  * The questions a CLI agent's summary asks, from its "Question for you:"
- * section: one "- question" per line, with "Why: ..." after it optional.
+ * section: one "- question" per line, then "Why:", "Proposal:", "Because:"
+ * and "Objection:" on the same line.
  */
 export function questionsFromSummary(text: string): AgentQuestion[] {
   const lines = text.split("\n");
@@ -107,10 +127,24 @@ export function questionsFromSummary(text: string): AgentQuestion[] {
     }
     const item = SUMMARY_ITEM.exec(line);
     if (!item) break;
-    const [question, why = ""] = item[1]!.split(/\s+Why:\s+/i);
-    found.push({ question: question!.trim(), why: why.trim() });
+    found.push(summaryQuestion(item[1]!));
   }
   return found.slice(0, MAX_QUESTIONS);
+}
+
+/** "question Why: … Proposal: … Because: … Objection: …", each label optional, in any order. */
+function summaryQuestion(line: string): AgentQuestion {
+  const [question, ...rest] = line.split(/\s+(?=(?:Why|Proposal|Because|Objection):\s)/i);
+  const part = (label: string) =>
+    rest.find((r) => r.toLowerCase().startsWith(`${label}:`))?.slice(label.length + 1).trim() ?? "";
+  const objection = part("objection");
+  return {
+    question: question!.trim(),
+    why: part("why"),
+    proposal: part("proposal"),
+    because: part("because"),
+    ...(objection && { objection }),
+  };
 }
 
 /** Whether a stalled card's reason is a question waiting for the person. */

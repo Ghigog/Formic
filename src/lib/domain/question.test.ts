@@ -3,7 +3,7 @@ import { classifyNotice } from "./notice";
 import { acceptsMockupOffer, mockupAccepted, askedIn, mockupOffered, mockupShown, questionMessage, questionNotice, answerNote, isQuestion, MAX_QUESTIONS, questionReason, questionsFromSummary } from "./question";
 
 describe("a question for the person", () => {
-  const one = { question: "Should the bell hang from a string?", why: "It sets how it rings." };
+  const one = { question: "Should the bell hang from a string?", why: "It sets how it rings.", proposal: "", because: "" };
 
   it("is its own notice, neither a failure nor an alert", () => {
     const reason = questionReason("The Product Agent", [one]);
@@ -20,7 +20,7 @@ describe("a question for the person", () => {
   });
 
   it("numbers several and keeps no more than the cap", () => {
-    const many = Array.from({ length: 5 }, (_, i) => ({ question: `Q${i + 1}?`, why: "" }));
+    const many = Array.from({ length: 5 }, (_, i) => ({ question: `Q${i + 1}?`, why: "", proposal: "", because: "" }));
     const reason = questionReason("The Product Agent", many);
     expect(reason).toContain(`${MAX_QUESTIONS}. Q${MAX_QUESTIONS}?`);
     expect(reason).not.toContain(`Q${MAX_QUESTIONS + 1}?`);
@@ -41,9 +41,24 @@ describe("a CLI agent's questions", () => {
   it("are read from the summary's \"Question for you:\" section", () => {
     const summary = "Asked about the bell\n\nNothing changed yet.\n\nQuestion for you:\n- Should a tap ring it? Why: misclicks.\n- Gold first?\n\nPlan:\n- [ ] Build it";
     expect(questionsFromSummary(summary)).toEqual([
-      { question: "Should a tap ring it?", why: "misclicks." },
-      { question: "Gold first?", why: "" },
+      { question: "Should a tap ring it?", why: "misclicks.", proposal: "", because: "" },
+      { question: "Gold first?", why: "", proposal: "", because: "" },
     ]);
+  });
+
+  it("carry the agent's proposal, its because and any objection", () => {
+    const summary = "Question for you:\n- Tap or swing? Why: misclicks. Proposal: Swing only. Because: it is what was asked. Objection: the target is tiny.";
+    const [q] = questionsFromSummary(summary);
+    expect(q).toEqual({
+      question: "Tap or swing?",
+      why: "misclicks.",
+      proposal: "Swing only.",
+      because: "it is what was asked.",
+      objection: "the target is tiny.",
+    });
+    expect(questionReason("The Coder Agent", [q!])).toContain(
+      "Tap or swing?\n   Why: misclicks.\n   Proposal: Swing only.\n   Because: it is what was asked.\n   Objection: the target is tiny.",
+    );
   });
 
   it("are none when the summary asks nothing", () => {
@@ -52,7 +67,7 @@ describe("a CLI agent's questions", () => {
 });
 
 describe("a question's notice and chat message", () => {
-  const reason = questionReason("The Product Agent", [{ question: "Silver or gold?", why: "It sets the unlock." }]);
+  const reason = questionReason("The Product Agent", [{ question: "Silver or gold?", why: "It sets the unlock.", proposal: "", because: "" }]);
 
   it("names who asks, not what", () => {
     expect(questionNotice(reason)).toBe("Question for you from The Product Agent.");
@@ -67,7 +82,7 @@ describe("a question's notice and chat message", () => {
 });
 
 describe("a mockup offer on a question", () => {
-  const plain = { question: "Where does the bell go?", why: "It sets the layout." };
+  const plain = { question: "Where does the bell go?", why: "It sets the layout.", proposal: "", because: "" };
   const offered = { ...plain, mockupOffer: true };
 
   it("round-trips through the reason and ends the chat message with the offer once", () => {
@@ -100,7 +115,7 @@ describe("a mockup offer on a question", () => {
 });
 
 describe("a reply to a mockup offer", () => {
-  const plain = { question: "Where does the bell go?", why: "It sets the layout." };
+  const plain = { question: "Where does the bell go?", why: "It sets the layout.", proposal: "", because: "" };
 
   it("accepts a yes, and not a no or a different answer", () => {
     for (const yes of ["yes", "Yes please", "sure, go ahead", "yeah"]) expect(acceptsMockupOffer(yes)).toBe(true);

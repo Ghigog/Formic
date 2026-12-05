@@ -54,7 +54,7 @@ Specs stay for what is settled and costly to get wrong.
       PM's brief routes requests (ticket, conversation, plan).
 - [x] The person's own words reach the spec: a card the PM files carries
       their messages as its origin, not the PM's paraphrase.
-- [ ] Question schema: `proposal`, `because`, optional `objection`.
+- [x] Question schema: `proposal`, `because`, optional `objection`.
 - [ ] Spec change holds dependents until the PM rechecks; extends
       `src/lib/board/busy-board.test.ts`.
 - [x] Scout ant in each column's agent menu; scouts in every column; gold

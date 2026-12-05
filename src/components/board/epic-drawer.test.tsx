@@ -78,7 +78,7 @@ function open(
 
 describe("EpicDrawer", () => {
   it("looks again when the board sees the Epic stall after it opened", async () => {
-    const asking = { ...epic, status: "blocked" as const, stalledIn: "backlog" as const, stage: 2, blockedReason: questionReason("The Product Agent", [{ question: "Who sees this?", why: "Access." }]) };
+    const asking = { ...epic, status: "blocked" as const, stalledIn: "backlog" as const, stage: 2, blockedReason: questionReason("The Product Agent", [{ question: "Who sees this?", why: "Access.", proposal: "", because: "" }]) };
     let body = detail();
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -471,7 +471,7 @@ describe("EpicDrawer on-screen keyboard", () => {
     it("shows a question's plum banner with the question, its detail, the chip and the stepper", async () => {
       open(
         detail({
-          epic: { ...epic, status: "blocked", stalledIn: "backlog", blockedReason: questionReason("The Product Agent", [{ question: "Which format?", why: "It sets the export." }]) },
+          epic: { ...epic, status: "blocked", stalledIn: "backlog", blockedReason: questionReason("The Product Agent", [{ question: "Which format?", why: "It sets the export.", proposal: "", because: "" }]) },
         }),
       );
       const banner = await screen.findByRole("alert");

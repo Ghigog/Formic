@@ -546,7 +546,7 @@ describe("a busy board with a mockup on offer", () => {
       status: "blocked",
       stalledIn: "backlog",
       stage: 2,
-      reason: questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "", mockupOffer: true }]),
+      reason: questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "", proposal: "", because: "", mockupOffer: true }]),
     });
     const other = await repo.createEpic({ projectId: PROJECT, title: "Other", rawRequest: "r", position: 2 });
     const base = { epicId: other.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const, dependsOnKeys: [] };

@@ -287,7 +287,7 @@ describe("the Product Agent", () => {
   });
 
   it("returns the questions it asks beside its draft PRD, no more than three", async () => {
-    const q = (n: number) => ({ question: `Q${n}?`, why: "w" });
+    const q = (n: number) => ({ question: `Q${n}?`, why: "w", proposal: "p", because: "b" });
     streamed(JSON.stringify({ ...JSON.parse(PRD_REPLY), questions: [q(1), q(2), q(3), q(4)] }), "end_turn");
     const out = await draft();
     expect(out.ok && out.value.kind === "prd" && out.value.questions).toEqual([q(1), q(2), q(3)]);
