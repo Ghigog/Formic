@@ -1,5 +1,6 @@
 import "server-only";
 
+import { specChanged } from "@/lib/pm/recheck";
 import { startedBy } from "@/lib/auth/actor";
 import { z } from "zod";
 
@@ -466,6 +467,7 @@ async function edit(
     ...(asked.length > 0 && missing.length > 0 ? { scopeRequest: missing } : {}),
   });
   await publish(projectId, { type: "card.created", cardId: card.id, kind: "ticket", epicId: card.epicId });
+  if (action.description || action.acceptanceCriteria || action.fileScope) await specChanged(projectId, card.id);
 
   // The edit granted everything the ticket was blocked asking for: it goes
   // back to In Progress and its agent starts again, the way widen_scope does.

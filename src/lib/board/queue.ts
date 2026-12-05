@@ -8,6 +8,7 @@ import { claimLabel, heldBy } from "@/lib/domain/queue";
 import { byPosition } from "@/lib/ordering";
 import { readiness } from "@/lib/domain/stack";
 import { LeaseBusy, repoKey, withLease } from "./lease";
+import { recheckReason } from "./recheck";
 import { boardPorts } from "./ports";
 import type { ProjectSummary } from "@/lib/db/repository";
 import { scoreOf } from "@/lib/colony/game";
@@ -145,6 +146,11 @@ async function claimQueued(
     for (const card of queue) {
       if (topOnBoard && !topPriority(card)) {
         await stillWaits(card, TOP_PRIORITY_REASON);
+        continue;
+      }
+      const recheck = await recheckReason(card.id);
+      if (recheck) {
+        await stillWaits(card, recheck);
         continue;
       }
       const prerequisite = card.waitsForMerge ? cards.find((c) => c.id === card.waitsForMerge) : undefined;
@@ -290,11 +296,11 @@ export async function claimOrQueue(
   }
   return withLease(reservationLease(project.repoFullName), async () => {
     const blocker = heldBy(card, await repo.reservations(project.repoFullName));
-    const reason = blocker
+    const reason = (await recheckReason(card.id)) ?? (blocker
       ? heldReason(blocker, projectId)
       : options.reserve
         ? null
-        : await colonyHold(projectId, card);
+        : await colonyHold(projectId, card));
     const status = reason ? "queued" : "running";
     await write(status);
     // Written after: every `write` clears the reason with the status.

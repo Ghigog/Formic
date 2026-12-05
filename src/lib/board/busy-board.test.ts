@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCoderAgent } from "@/lib/coder/pipeline";
 import { setCheckoutFactory } from "@/lib/coder/checkout";
@@ -21,6 +21,8 @@ import { publish } from "@/lib/events/bus";
 import { MockVcsClient, resetVcs, setVcs } from "@/lib/vcs";
 import { whyItFailed } from "@/lib/runner/runner";
 import { workedOn } from "@/lib/agents/limit-lift";
+import { hold, RECHECK_MS, recheckReason, resetRechecks } from "@/lib/board/recheck";
+import { specChanged } from "@/lib/pm/recheck";
 
 /**
  * A busy board, end to end: several tickets overlapping, a merge, and a
@@ -690,4 +692,88 @@ describe("a Queen on a board where a blocked ticket is pulled back to edit", () 
     expect((await statusOf(blocked!.id)).status).toBe("running");
     coder.release();
   });
+});
+
+describe("a changed spec", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetRechecks();
+  });
+
+  /** T-1, merged, whose criteria change; T-2, queued on it, which could start now. */
+  async function setup() {
+    const coder = new GatedCoder();
+    setAgents({
+      product: new MockProductAgent(),
+      architect: new MockArchitectAgent(),
+      coder,
+      reviewer: new ApprovingReviewer(),
+      showcase: new MockShowcaseAgent(),
+    });
+    const repo = repository();
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 1 });
+    const base = { epicId: epic.id, description: "d", acceptanceCriteria: ["c"], size: "M" as const };
+    const [changed, dependent] = await repo.createTickets([
+      { ...base, key: "R-1", title: "Changed", fileScope: ["src/lib/r1"], position: 1, dependsOnKeys: [] },
+      { ...base, key: "R-2", title: "Dependent", fileScope: ["src/lib/r2"], position: 2, dependsOnKeys: ["R-1"] },
+    ]);
+    await repo.updateTicket(changed!.id, { status: "merged" });
+    await repo.updateTicket(dependent!.id, { status: "queued" });
+    await repo.updateTicket(changed!.id, { acceptanceCriteria: ["c", "and now this"] });
+    return { repo, coder, changed: changed!, dependent: dependent! };
+  }
+
+  it("holds an unstarted dependent while the PM rechecks it, then starts it without the person", async () => {
+    const { repo, coder, changed, dependent } = await setup();
+    const pm = await savePreset({ name: "pm", provider: "groq", model: "llama-3.3-70b", prompt: "", apiKey: "gsk_test" });
+    await repo.setAssistantAgent(PROJECT, pm.id);
+    let answer!: () => void;
+    const thinking = new Promise<void>((resolve) => (answer = resolve));
+    vi.stubGlobal("fetch", async () => {
+      await thinking;
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: "R-2 still fits." }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    });
+
+    expect(await specChanged(PROJECT, changed.id)).toEqual(["R-2"]);
+    await startQueued(PROJECT);
+    const held = (await repo.ticketDetail(dependent.id))!;
+    expect(held.status).toBe("queued");
+    expect(held.blockedReason).toContain("Waiting for the PM to recheck it: R-1's spec changed");
+
+    // The PM's turn ends: the hold is gone and the queue starts it on its own.
+    answer();
+    await until(async () => coder.started.includes("R-2"), "R-2 to start");
+    expect(await recheckReason(dependent.id)).toBeNull();
+    coder.release();
+    await expectNothingOnThePerson();
+  });
+
+  it("lets go of it on its own when the PM's turn never ends", async () => {
+    const { repo, dependent } = await setup();
+    const stuck = await repo.addAssistantMessage({ projectId: PROJECT, role: "assistant", content: "", status: "pending" });
+    const now = Date.now();
+    hold([dependent.id], stuck.id, "R-1", now);
+    expect(await recheckReason(dependent.id, now)).toContain("R-1's spec changed");
+    expect(await recheckReason(dependent.id, now + RECHECK_MS + 1)).toBeNull();
+  });
+
+  it("holds nothing when no PM can recheck it", async () => {
+    const { repo, coder, changed, dependent } = await setup();
+
+    expect(await specChanged(PROJECT, changed.id)).toEqual([]);
+    await startQueued(PROJECT);
+    await until(async () => coder.started.includes("R-2"), "R-2 to start");
+    expect((await repo.ticketDetail(dependent.id))!.blockedReason ?? null).toBeNull();
+    coder.release();
+  });
+
+  async function expectNothingOnThePerson() {
+    const repo = repository();
+    const cards = await repo.boardCards(PROJECT);
+    expect(cards.filter((c) => c.kind === "ticket" && c.status === "blocked").map((c) => c.key)).toEqual([]);
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+  }
 });

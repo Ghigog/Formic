@@ -1,5 +1,6 @@
 import "server-only";
 
+import { changesSpec, specChanged } from "@/lib/pm/recheck";
 import { repository } from "@/lib/db";
 import type { ProjectSummary, UserRecord } from "@/lib/db/repository";
 import { ownerScope } from "@/lib/auth/user";
@@ -281,7 +282,8 @@ export function updateCard(caller: Caller, input: { board: string; card: string;
       stage: card.stage,
       blockedReason: card.blockedReason,
     });
-    return { ok: true as const, value: { id: card.id } };
+    const held = changesSpec(update) ? await specChanged(project.id, card.id) : [];
+    return { ok: true as const, value: { id: card.id, ...(held.length && { rechecking: held }) } };
   });
 }
 

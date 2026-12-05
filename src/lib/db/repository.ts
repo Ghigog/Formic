@@ -929,7 +929,7 @@ export interface PmSessionRepository {
 }
 
 /** What the PM did on its own: a wake-up, a commit it landed on a ticket's branch, or a limit it said. */
-export type PmWakeKind = "question" | "stall" | "landed" | "fix-cap" | "hourly" | "daily" | "account" | "question-cap" | "started";
+export type PmWakeKind = "question" | "stall" | "recheck" | "landed" | "fix-cap" | "hourly" | "daily" | "account" | "question-cap" | "started";
 
 export interface NewPmWake {
   projectId: string;

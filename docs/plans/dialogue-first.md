@@ -55,8 +55,10 @@ Specs stay for what is settled and costly to get wrong.
 - [x] The person's own words reach the spec: a card the PM files carries
       their messages as its origin, not the PM's paraphrase.
 - [x] Question schema: `proposal`, `because`, optional `objection`.
-- [ ] Spec change holds dependents until the PM rechecks; extends
-      `src/lib/board/busy-board.test.ts`.
+- [x] Spec change holds dependents until the PM rechecks; extends
+      `src/lib/board/busy-board.test.ts`. The hold lasts while the PM's
+      recheck turn runs, at most 15 minutes, and never without a PM to wake
+      (`src/lib/board/recheck.ts`, `src/lib/pm/recheck.ts`).
 - [x] Scout ant in each column's agent menu; scouts in every column; gold
       with auto-scouting; Settings section removed.
 - [ ] "Decided against, and why" in PRDs and Epic plans.
