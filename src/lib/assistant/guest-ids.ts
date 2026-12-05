@@ -1,8 +1,11 @@
 import { AGENT_ROLE_LABELS, COLUMN_AGENT_ROLE, type AgentRole } from "@/lib/domain/entities";
 import { SENTINELS } from "@/lib/sentinels/roster";
 
-/** Who can answer in the assistant chat: the assistant, a column's agent, or a Sentinel. */
-export type GuestId = "assistant" | AgentRole | `sentinel:${string}`;
+/** Who can answer in the assistant chat: the assistant, a column's agent, a Sentinel, or a scout the PM sent. */
+export type GuestId = "assistant" | AgentRole | `sentinel:${string}` | typeof SCOUT_GUEST;
+
+/** A scout sent from the PM chat to explore (src/lib/assistant/turn.ts). */
+export const SCOUT_GUEST = "scout";
 
 const SENTINEL_PREFIX = "sentinel:";
 
@@ -15,6 +18,7 @@ export const COLUMN_AGENT_GUESTS: readonly AgentRole[] = [...new Set(Object.valu
 /** The name a guest goes by. */
 export function guestLabel(id: GuestId): string {
   if (id === "assistant") return "PM";
+  if (id === SCOUT_GUEST) return "Scout";
   if (id.startsWith(SENTINEL_PREFIX)) {
     return SENTINELS.find((s) => `${SENTINEL_PREFIX}${s.id}` === id)?.name ?? id;
   }
@@ -23,7 +27,7 @@ export function guestLabel(id: GuestId): string {
 
 export function isGuestId(value: unknown): value is GuestId {
   if (typeof value !== "string") return false;
-  if (value === "assistant") return true;
+  if (value === "assistant" || value === SCOUT_GUEST) return true;
   if (value.startsWith(SENTINEL_PREFIX)) {
     return SENTINELS.some((s) => `${SENTINEL_PREFIX}${s.id}` === value);
   }

@@ -30,6 +30,7 @@ import { LIFECYCLE_STAGES } from "@/lib/domain/stages";
 import { EpicTimeline } from "./epic-timeline";
 import { CardTokens } from "./card-tokens";
 import { QueenPanel } from "./queen-panel";
+import { OpinionScoutButton } from "./scouts-panel";
 
 interface EpicDetail {
   epic: BoardCard | null;
@@ -357,6 +358,15 @@ export function EpicDrawer({
               )}
               {epic && (
                 <QueenPanel
+                  card={epic}
+                  onChanged={() => {
+                    void load();
+                    onChanged?.();
+                  }}
+                />
+              )}
+              {epic && (
+                <OpinionScoutButton
                   card={epic}
                   onChanged={() => {
                     void load();

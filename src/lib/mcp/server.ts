@@ -74,6 +74,7 @@ export const PM_TOOLS = [
   "merge_pull_request",
   "add_follow_up",
   "propose_card",
+  "send_scout",
 ] as const;
 
 const wrongBoard = () => reply({ ok: false, error: WRONG_BOARD });
@@ -262,6 +263,19 @@ function registerPmTools(server: McpServer, pm: PmCaller): void {
       annotations: readHint,
     },
     async (input) => reply(await cardStatus(pm, input)),
+  );
+  server.registerTool(
+    "send_scout",
+    {
+      description:
+        "Sends a scout to explore something before anything is planned: what exists, what it would touch, what is hard, and the questions that would change the answer. It runs on the chat's scout agent, changes nothing, and its findings land in the board chat after your turn.",
+      inputSchema: { board: z.string(), brief: z.string().trim().min(1).max(2_000) },
+    },
+    async (input) => {
+      if (input.board !== pm.scope.projectId) return wrongBoard();
+      const { sendChatScout } = await import("@/lib/assistant/scout");
+      return reply({ ok: true, value: await sendChatScout(pm.scope.projectId, input.brief) });
+    },
   );
   server.registerTool(
     "rerun_checks",

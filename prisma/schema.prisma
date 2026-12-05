@@ -889,6 +889,9 @@ model CardChatMessage {
   tokensIn      Int      @default(0)
   tokensOut     Int      @default(0)
   costCents     Float    @default(0)
+  /// A scout's second opinion: it answers on the column's scout agent and
+  /// acts on nothing, whatever it is asked.
+  scout         Boolean  @default(false)
   createdAt     DateTime @default(now())
 
   @@index([cardId, createdAt])

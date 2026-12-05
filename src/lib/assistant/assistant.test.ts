@@ -323,6 +323,36 @@ describe("the chat's queue", () => {
   });
 });
 
+describe("a scout sent from the chat", () => {
+  it("is sent by the PM, answers after its turn on the chat's scout agent, and can only read", async () => {
+    await useAgent("groq");
+    const scoutAgent = await savePreset({ name: "scout", provider: "groq", model: "llama-scout", prompt: "", apiKey: "gsk_test" });
+    await repository().setScoutAgent(PROJECT, "assistant", scoutAgent.id);
+    const sent = fakeProvider([
+      { role: "assistant", content: null, tool_calls: [call("c1", "send_scout", { brief: "Can we add CSV export?" })] },
+      { role: "assistant", content: "A scout is looking." },
+    ]);
+    const [reply] = await askSpeakers("I want exports, not sure how", ["assistant"]);
+
+    await answer(PROJECT, reply!.id);
+
+    const { messages } = await repository().assistantMessages(PROJECT);
+    const scout = messages.find((m) => m.speaker === "scout")!;
+    expect(scout).toMatchObject({ status: "pending", kind: "guest" });
+    expect(messages.some((m) => m.kind === "notice" && m.content.includes("Can we add CSV export?"))).toBe(true);
+    expect(launched.map((l) => l.label)).toEqual([`assistant answer ${scout.id}`]);
+    expect(sent[0]!.model).toBe("llama-3.3-70b");
+
+    const looked = fakeProvider([{ role: "assistant", content: "Export lives in one route; the hard part is big boards." }]);
+    await launched[0]!.work();
+    expect(looked[0]!.model).toBe("llama-scout");
+    const tools = (looked[0]!.tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
+    expect(tools).toEqual(["list_files", "read_file", "card_status"]);
+    expect(JSON.stringify(looked[0]!.messages)).toContain("You are a scout");
+    expect(await reload(scout.id)).toMatchObject({ status: "done", content: "Export lives in one route; the hard part is big boards." });
+  });
+});
+
 describe("a column agent in the chat", () => {
   it("replies as itself with its card actions, and a move to Done is a proposal, not a merge", async () => {
     const ticket = await seedReviewTicket();

@@ -175,6 +175,18 @@ which is also kept as a note. Run again, it is worked the ordinary way.
 Moving a scouting ticket out of In Progress calls its scouts back: each stops
 at its next turn.
 
+### Scouts in the other columns
+
+Outside In Progress a scout builds nothing: it is a second opinion.
+
+- **Backlog, To Do, In Review:** "Send a scout" in the card's drawer. The
+  column's scout agent reads the card's work and says in its chat where it
+  agrees, where it does not, and what it would ask the person. It acts on
+  nothing (`src/lib/agents/scout-opinion.ts`).
+- **The PM chat:** the PM sends a scout (`send_scout`) to explore an idea
+  before anything is planned, on the chat's scout agent. Its findings land in
+  the chat, and the PM reads them on its next turn (`src/lib/assistant/scout.ts`).
+
 ## Auto-scouting
 
 At Lv 27, with a capped colony, the owner can let idle reserve slots scout on

@@ -318,6 +318,16 @@ export const DEFAULT_BRIEF: Record<ColumnId, string> = {
  */
 export const HANDOFF_RULE = `Some tickets need steps outside the repository that you cannot take: setting a secret or a setting in a service, running a command on the person's machine, creating an account. Do not fake them and do not skip them silently. Do everything the repository needs, then list each outside step for the person, one short instruction per step, exact enough to follow without reading the code. Leave the list empty when there are none.`;
 
+/**
+ * A scout sent to a card outside In Progress: a second pair of eyes on the
+ * column's work, usually on another model. It says what it sees and changes
+ * nothing; the person and the column's own agent decide what to do with it.
+ */
+export const SCOUT_OPINION_RULE = `You are a scout: the person sent you for a second opinion on this card's work in this column, from outside the agent that did it. Read the card, the work so far and the code it touches. Then say plainly where you agree, where you disagree and why, what you think is missing or wrong, and the questions you would ask the person before going on. Give your own view, not a summary of theirs; disagree when you do. You change nothing: no action on the card, no edit, whatever you are asked.`;
+
+/** A scout sent from the PM chat: it explores an idea before there is any ticket. */
+export const SCOUT_EXPLORE_RULE = `You are a scout: you were sent from the board's chat to explore before anything is planned. Read the chat for what to look into, then look at the repository. Come back with what you found (what exists, what it would touch, what is hard), what you think the person should do and why, and the questions that would change the answer. Be curious, and say when you think the idea is wrong. You change nothing: no card, no edit.`;
+
 /** A spike ticket is research: the write-up is the deliverable, not a code change. */
 export const SPIKE_RULE = `This ticket is a spike: an investigation, not a change. Change no product code. Investigate the question, then write your findings to docs/spikes/<ticket key, lower-cased>-<slug>.md, with a short slug from the ticket's title: for ticket EPIC-4-T2, "Capture bugs", that is docs/spikes/epic-4-t2-capture-bugs.md. The file has four sections: the question, what was examined, the findings, and a recommendation. That file is the only change you make.`;
 

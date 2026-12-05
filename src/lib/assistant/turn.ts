@@ -37,9 +37,9 @@ import {
   sentinelOfSpeaker,
   sentinelSystemPrompt,
 } from "./guests";
-import { guestLabel, type GuestId } from "@/lib/assistant/guest-ids";
+import { guestLabel, SCOUT_GUEST, type GuestId } from "@/lib/assistant/guest-ids";
 import type { AgentRole } from "@/lib/domain/entities";
-import { DESIGN_RULE, ENGINEERING_PRACTICES, TICKET_TEMPLATE } from "@/lib/agents/prompts";
+import { DESIGN_RULE, ENGINEERING_PRACTICES, SCOUT_EXPLORE_RULE, TICKET_TEMPLATE } from "@/lib/agents/prompts";
 import { askedIn, isQuestion, PM_ANSWER_PREFIX } from "@/lib/domain/question";
 import type { BoardCard } from "@/lib/domain/entities";
 import { kindOf, noticeEvent, queuedBatch, threadOrder } from "@/lib/domain/chat";
@@ -146,6 +146,17 @@ export const TOOL_DEFS: ToolDef[] = [
     },
   },
   {
+    name: "send_scout",
+    description:
+      "Send a scout to explore something before anything is planned: what exists, what it would touch, what is hard, and the questions that would change the answer. It runs on the chat's scout agent, changes nothing, and its findings land in this chat after your turn. Use it when an idea is still open and a look at the code would sharpen it.",
+    schema: {
+      type: "object",
+      properties: { brief: { type: "string", description: "What to look into, in a sentence or two." } },
+      required: ["brief"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "write_file",
     description:
       "Create or replace one file, whole, on your own branch (a commit per call). Read the file first and send its full new text. When the change is done, propose open_pull_request with the branch this returns.",
@@ -242,6 +253,7 @@ export async function systemPrompt(projectId: string, brief: string | null): Pro
     "- Be the person's single point of contact. Put each question that needs them in plain, warm, non-technical words, one at a time, and pass their answer back with answer_question. Before you do, check their reply answers each question the card asked (openQuestions lists them); when it does not (vague, answers only some, or raises a new doubt), ask a short follow-up instead and call answer_question once the answers are complete, with all of them.",
     "- Ask about priorities when work goes off track or two wishes pull against each other, the way a good project manager would: are we building the right thing, in the right order?",
     "- Answer anything about the repository and the work, and do the work yourself when it is quicker.",
+    "- When an idea is still open and you would be guessing at what it touches, send_scout to explore it first. Its findings come back into this chat.",
     "Speak like a trusted colleague: brief, clear, kind, never technical unless they are.",
     "",
     ...(questions.length
@@ -314,6 +326,7 @@ export async function sessionSystemPrompt(projectId: string, brief: string | nul
     "- When an agent asks, settle it if what the person already asked for settles it: answer with answer_card_question, own set to true, and tell the person in a line what you answered and why. When only the person can settle it, put it to them in plain words with your suggested answer.",
     "- Be the person's single point of contact. Speak like a trusted colleague: brief, clear, kind, never technical unless they are.",
     "- A card that stops is brought to you: find out why (card_status: its runs, checks and the failed log), fix it when you can, and tell the person in one line.",
+    "- When an idea is still open and you would be guessing at what it touches, send_scout to explore it first; it changes nothing, and its findings come back into this chat.",
     "- Tidy the board when it gets messy: missing dependencies (add_dependency), branches that need the base (update_branch_from_base). To audit the order, read list_cards: each card lists dependsOn (ticket keys) and waitsFor (Epic keys). Keep the later Epic waiting on the earlier one, never the other way, and never two Epics on each other. Rename an Epic whose title no longer fits (update_card with title) and remove a wrong wait or dependency (remove_dependency). Moving a ticket to another Epic is not something you can do. A dependency is only for a ticket that needs another's change to exist first. Never add one because two tickets touch the same files: Formic already runs those one at a time, in whichever order they start, and a dependency makes one wait for the other to merge even while it sits untouched in To Do.",
     "",
     "Your tools:",
@@ -511,6 +524,11 @@ export async function runTool(
     if (call.name === "card_status") {
       const { key } = cardInput.parse(call.input);
       return { content: await cardReport(turn.projectId, key, client), isError: false };
+    }
+    if (call.name === "send_scout") {
+      const { brief } = z.object({ brief: z.string().trim().min(1) }).parse(call.input);
+      const { sendChatScout } = await import("./scout");
+      return { content: await sendChatScout(turn.projectId, brief), isError: false };
     }
     if (call.name === "write_file") {
       const { path, content, message } = writeInput.parse(call.input);
@@ -766,17 +784,34 @@ async function guestPrompt(projectId: string, column: NonNullable<ReturnType<typ
  * its latest audit, acting on nothing. An agent that is a CLI one speaks
  * through any API agent on the board instead, so a reply never waits on a job.
  */
+/** A scout sent from the PM chat: it explores what the chat asks, on the chat's scout agent. */
+async function scoutSystemPrompt(projectId: string, brief: string | null): Promise<string> {
+  const project = await projectFor(projectId);
+  return [
+    `You work on a Formic board for the repository ${project.repoFullName} (base branch ${project.baseBranch}).`,
+    ...(brief ? ["", "Your own instructions:", brief.trim()] : []),
+    "",
+    SCOUT_EXPLORE_RULE,
+    "",
+    "Read the repository before you say anything about its code. Answer in short, plain Markdown.",
+  ].join("\n");
+}
+
 async function answerAsGuest(projectId: string, messageId: string, speaker: string): Promise<void> {
   const column = columnOfSpeaker(speaker);
   const sentinelId = sentinelOfSpeaker(speaker);
-  if (!column && !sentinelId) {
+  const scout = speaker === SCOUT_GUEST;
+  if (!column && !sentinelId && !scout) {
     await finish(messageId, { content: `${speaker} does not answer here.`, status: "failed" });
     return;
   }
-  let agent = column ? await columnChatAgentFor(projectId, column) : await assistantAgentFor(projectId);
+  let agent = column
+    ? await columnChatAgentFor(projectId, column)
+    : await assistantAgentFor(projectId, scout ? (await repository().scoutAgents(projectId)).assistant : undefined);
   // Its own instructions stay its own; only the voice it speaks through changes.
   const ownBrief = agent.kind === "cli" ? agent.agent.brief : agent.kind === "api" ? agent.brief : null;
-  if (agent.kind !== "api" && agent.kind !== "limited") {
+  // A scout explores on its own agent, in Actions if it is a CLI one: no voice stands in for it.
+  if (!scout && agent.kind !== "api" && agent.kind !== "limited") {
     const voice = await quickVoice(projectId);
     if (voice) agent = { ...voice, brief: ownBrief };
   }
@@ -788,12 +823,14 @@ async function answerAsGuest(projectId: string, messageId: string, speaker: stri
     return;
   }
   if (agent.kind === "cli") {
-    if (!column) {
+    if (!column && !scout) {
       await finish(messageId, { content: "This agent runs in GitHub Actions, and no API agent is set to speak for it here.", status: "failed" });
       return;
     }
     // No API agent to speak for it: it answers itself, in GitHub Actions, like the PM.
-    const system = await guestPrompt(projectId, column, speaker, agent.agent.brief);
+    const system = column
+      ? await guestPrompt(projectId, column, speaker, agent.agent.brief)
+      : await scoutSystemPrompt(projectId, agent.agent.brief);
     const past = await historyBefore(projectId, messageId);
     await startCliAsk({
       projectId,
@@ -810,6 +847,9 @@ async function answerAsGuest(projectId: string, messageId: string, speaker: stri
   if (column) {
     system = await columnSystemPrompt(projectId, column, speaker as AgentRole, project.repoFullName, agent.brief);
     tools = [...FILE_TOOL_DEFS, TOOL_DEFS.find((t) => t.name === "card_status")!, ACT_ON_CARD_DEF];
+  } else if (scout) {
+    system = await scoutSystemPrompt(projectId, agent.brief);
+    tools = [...FILE_TOOL_DEFS, TOOL_DEFS.find((t) => t.name === "card_status")!];
   } else {
     const prompt = await sentinelSystemPrompt(projectId, sentinelId!);
     if (!prompt) {
@@ -846,7 +886,7 @@ async function answerAsGuest(projectId: string, messageId: string, speaker: stri
   const done: string[] = [];
   const runTool = async (call: ToolCall) => {
     // Reading is not acting: a column agent may look at any card on the board.
-    if (call.name === "card_status" && column) {
+    if (call.name === "card_status" && (column || scout)) {
       try {
         const { key } = cardInput.parse(call.input);
         return { content: await cardReport(projectId, key, client), isError: false };

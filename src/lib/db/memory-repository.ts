@@ -2749,6 +2749,7 @@ export class MemoryRepository implements Repository {
     role: "user" | "assistant";
     content: string;
     status?: CardChatMessage["status"];
+    scout?: boolean;
   }): Promise<CardChatMessage> {
     const message: CardChatMessage = {
       id: `cchat_${Math.random().toString(36).slice(2, 10)}`,
@@ -2760,6 +2761,7 @@ export class MemoryRepository implements Repository {
       costCents: 0,
       createdAt: new Date(),
       ...input,
+      scout: input.scout ?? false,
       status: input.status ?? "done",
     };
     store().cardChat.push(message);

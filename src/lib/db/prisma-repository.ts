@@ -2784,6 +2784,7 @@ export class PrismaRepository implements Repository {
     role: "user" | "assistant";
     content: string;
     status?: CardChatMessage["status"];
+    scout?: boolean;
   }): Promise<CardChatMessage> {
     const row = await prisma().cardChatMessage.create({
       data: { ...input, status: input.status ?? "done" },
@@ -3136,6 +3137,7 @@ function toCardChatMessage(row: {
   tokensIn: number;
   tokensOut: number;
   costCents: number;
+  scout: boolean;
   createdAt: Date;
 }): CardChatMessage {
   return {

@@ -261,6 +261,8 @@ export interface CardChatMessage {
   tokensIn: number;
   tokensOut: number;
   costCents: number;
+  /** A scout's second opinion: it acts on nothing (src/lib/agents/scout-opinion.ts). */
+  scout: boolean;
   createdAt: Date;
 }
 
@@ -1413,6 +1415,7 @@ export interface ConversationRepository {
     role: "user" | "assistant";
     content: string;
     status?: CardChatMessage["status"];
+    scout?: boolean;
   }): Promise<CardChatMessage>;
   updateCardChatMessage(
     id: string,
