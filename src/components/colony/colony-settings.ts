@@ -28,6 +28,12 @@ let cached: ColonyView | null = null;
 let inflight: Promise<void> | null = null;
 const listeners = new Set<(v: ColonyView) => void>();
 
+/** For tests: forget the shared settings, so the next reader fetches them. */
+export function resetColonySettings(): void {
+  cached = null;
+  inflight = null;
+}
+
 function share(view: ColonyView) {
   cached = view;
   for (const l of listeners) l(view);

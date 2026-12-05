@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AgentSelect } from "./agent-select";
@@ -207,12 +207,18 @@ describe("AgentSelect's scout ant", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /Agent for In Review/ }));
   }
 
-  // First: the colony's settings are fetched once and shared for the file's life.
+  // The colony's settings are shared across a page: each test fetches its own.
+  beforeEach(async () => {
+    (await import("@/components/colony/colony-settings")).resetColonySettings();
+  });
+
   it("turns gold while auto-scouting is on", async () => {
     serve(true);
     await open({ in_review: "gpt" });
-    const ant = screen.getByRole("button", { name: "Scouts run on GPT reviewer" });
-    await vi.waitFor(() => expect(ant.querySelector("svg[data-gold]")).not.toBeNull());
+    await vi.waitFor(
+      () => expect(screen.getByRole("button", { name: "Scouts run on GPT reviewer" }).querySelector("svg[data-gold]")).not.toBeNull(),
+      { timeout: 5000 },
+    );
   });
 
   it("sits on the column's own agent until another is marked, and moves when one is", async () => {
