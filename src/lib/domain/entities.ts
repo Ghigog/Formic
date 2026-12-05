@@ -379,6 +379,24 @@ export type AgentPresetInput = z.infer<typeof agentPresetInputSchema>;
 /** Which preset runs each column on one board. Unset columns run built-ins. */
 export type ColumnAgents = Partial<Record<(typeof COLUMNS)[number], string>>;
 
+/** Where a scout can be sent from: a column, or the PM chat. */
+export const SCOUT_SLOTS = [...COLUMNS, "assistant"] as const;
+export type ScoutSlot = (typeof SCOUT_SLOTS)[number];
+
+/** The saved agent each slot's scouts run on. A slot not named uses its own agent. */
+export type ScoutAgents = Partial<Record<ScoutSlot, string>>;
+
+/** Scout agents as stored: anything but a slot naming an agent id is dropped. */
+export function scoutAgentsOf(stored: unknown): ScoutAgents {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
+  const out: ScoutAgents = {};
+  for (const slot of SCOUT_SLOTS) {
+    const id = (stored as Record<string, unknown>)[slot];
+    if (typeof id === "string" && id) out[slot] = id;
+  }
+  return out;
+}
+
 /** A column agent's own limits; a null axis falls back to the person's setting. */
 export interface ColumnOverride {
   minutes: number | null;

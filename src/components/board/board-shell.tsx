@@ -24,7 +24,8 @@ import { AgentEditor } from "./agent-editor";
 import { SetupCard, SetupDialog, type KeylessAgent } from "./setup-dialog";
 import { useRunnerSetup } from "@/lib/hooks/use-runner-setup";
 import { provider, secretNameFor } from "@/lib/llm/providers";
-import type { AgentPreset, ColumnAgents, ColumnOverrides } from "@/lib/domain/entities";
+import type { AgentPreset, ColumnAgents, ColumnOverrides, ScoutAgents } from "@/lib/domain/entities";
+import { ScoutAgentsProvider } from "./scout-agents";
 import type { ColumnId } from "@/lib/domain/status";
 import type { Account } from "./account-menu";
 import type { AssistantControls } from "./assistant";
@@ -62,6 +63,7 @@ export function BoardShell({
   initialStats,
   initialPresets = [],
   initialColumnAgents = {},
+  initialScoutAgents = null,
   initialAgentUsage = {},
   initialTokenWindow,
   initialSentinels = {},
@@ -88,6 +90,8 @@ export function BoardShell({
   initialStats: AmbientStats;
   initialPresets?: AgentPreset[];
   initialColumnAgents?: ColumnAgents;
+  /** Which agent each column's scouts run on; null for a member, who cannot set them. */
+  initialScoutAgents?: ScoutAgents | null;
   /** What each saved agent has used, in tokens, as of this render. */
   initialAgentUsage?: AgentUsage;
   initialTokenWindow?: TokenWindowView;
@@ -305,6 +309,7 @@ export function BoardShell({
     <ColonyProvider storageKey={`formic:colony:${repoFullName}`} cards={cards} extras={merged} unlockAll={unlockAllSentinels}>
     <SentinelsProvider initial={initialSentinels} level={scoreOf(cards).level} unlockAll={unlockAllSentinels} cards={cards}>
     <PlaytestProvider repoName={repoName} projectId={projectId ?? ""}>
+    <ScoutAgentsProvider initial={initialScoutAgents}>
     <div data-board-root className="flex h-dvh flex-col overflow-hidden">
       <Board
         cards={boardShown}
@@ -449,6 +454,7 @@ export function BoardShell({
         </div>
       )}
     </div>
+    </ScoutAgentsProvider>
     </PlaytestProvider>
     </SentinelsProvider>
     </ColonyProvider>

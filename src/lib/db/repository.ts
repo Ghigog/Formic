@@ -9,6 +9,8 @@ import type {
   BoardCard,
   CardKind,
   ColumnAgents,
+  ScoutAgents,
+  ScoutSlot,
   ColumnOverride,
   ColumnOverrides,
   PlanStep,
@@ -596,8 +598,6 @@ export interface ProjectSummary {
   colonyReserve: number;
   /** Whether idle reserve slots send scouts out on their own. */
   autoScout: boolean;
-  /** The saved agent scouts run on. Null: the In Progress column's agent. */
-  scoutPresetId: string | null;
   /** Whether members may run on the owner's keys and agents when they have none. Off by default. */
   shareKeys: boolean;
 }
@@ -1355,7 +1355,9 @@ export interface AgentRepository {
   setAutoMerge(projectId: string, autoMerge: boolean): Promise<void>;
   /** The colony's size, reserve and auto-scouting (docs/colony.md). */
   setColony(projectId: string, colony: { colonyMode: "auto" | "manual" | "off"; colonySize: number | null; colonyReserve: number; autoScout: boolean }): Promise<void>;
-  setScoutAgent(projectId: string, presetId: string | null): Promise<void>;
+  /** The saved agent each column's scouts run on; a column not named uses its own agent. */
+  scoutAgents(projectId: string): Promise<ScoutAgents>;
+  setScoutAgent(projectId: string, slot: ScoutSlot, presetId: string | null): Promise<void>;
   setAutoEscalate(projectId: string, autoEscalate: boolean): Promise<void>;
   setUnlockAllSentinels(projectId: string, unlockAllSentinels: boolean): Promise<void>;
   /** Records that the offer to unlock every Sentinel was dismissed. Keeps the first time. */

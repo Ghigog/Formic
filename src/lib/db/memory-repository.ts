@@ -78,7 +78,7 @@ import type {
   PlanStep,
 } from "@/lib/domain/entities";
 import type { FollowUp } from "@/lib/agents/follow-ups";
-import { severityFor } from "@/lib/domain/entities";
+import { severityFor, type ScoutAgents, type ScoutSlot } from "@/lib/domain/entities";
 import { DEFAULT_ALLOWANCE_WINDOW_DAYS } from "@/lib/domain/limit-settings";
 import { type ColumnId, columnOf } from "@/lib/domain/status";
 import { byPosition, needsRebalance, rebalance } from "@/lib/ordering";
@@ -242,6 +242,8 @@ interface Store {
   /** Card id to whose keys its work runs on. */
   actors: Map<string, string>;
   assistant: AssistantMessage[];
+  /** Project id to the agent each of its columns' scouts run on. */
+  scoutAgents: Map<string, ScoutAgents>;
   /** What each PM reply used, by message id. */
   assistantTokens: Map<string, { presetId: string; tokensIn: number; tokensOut: number; createdAt: Date }>;
   playtests: PlaytestRecord[];
@@ -306,7 +308,6 @@ function store(): Store {
     colonySize: null,
     colonyReserve: 0,
     autoScout: false,
-    scoutPresetId: null,
     shareKeys: false,
   };
   const s: Store = {
@@ -356,6 +357,7 @@ function store(): Store {
     memberAgents: new Map(),
     actors: new Map(),
     assistant: [],
+    scoutAgents: new Map(),
     assistantTokens: new Map(),
     playtests: [],
     cardChat: [],
@@ -1077,7 +1079,6 @@ export class MemoryRepository implements Repository {
       colonySize: null,
       colonyReserve: 0,
       autoScout: false,
-      scoutPresetId: null,
       shareKeys: false,
     };
     s.projects.set(project.id, project);
@@ -2509,9 +2510,15 @@ export class MemoryRepository implements Repository {
     else s.columnAgents.set(`${projectId}:assistant`, presetId);
   }
 
-  async setScoutAgent(projectId: string, presetId: string | null): Promise<void> {
-    const project = store().projects.get(projectId);
-    if (project) project.scoutPresetId = presetId;
+  async scoutAgents(projectId: string): Promise<ScoutAgents> {
+    return { ...(store().scoutAgents.get(projectId) ?? {}) };
+  }
+
+  async setScoutAgent(projectId: string, slot: ScoutSlot, presetId: string | null): Promise<void> {
+    const next = { ...(store().scoutAgents.get(projectId) ?? {}) };
+    if (presetId) next[slot] = presetId;
+    else delete next[slot];
+    store().scoutAgents.set(projectId, next);
   }
 
   async setUnlockAllSentinels(projectId: string, unlockAllSentinels: boolean): Promise<void> {

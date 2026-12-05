@@ -148,7 +148,9 @@ depends on merged (`src/lib/coder/scouts.ts`).
 1. **Each scout is a copy of the ticket**, off the board, numbered after it
    (`T-1-s1`, `T-1-s2`). It gets the ticket's notes plus one approach, in
    order: the smallest change, the most robust, the cleanest, a different
-   route. Each may run on its own agent template; unset, the column's.
+   route. Scouts run on the agent the column's agent menu marks with the
+   ant (the board's owner moves it); unmarked, on the column's own. With
+   auto-scouting on, the ant is gold.
 2. **They run like any ticket**, on any path (sandbox, loop job or CLI job),
    each on its own branch. The parent holds the file reservation for all of
    them. A scout opens no pull request: its work stops at its branch.
