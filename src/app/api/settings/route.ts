@@ -37,8 +37,6 @@ const bodySchema = z.object({
   autoEscalate: z.boolean().optional(),
   /** Whether members may run on the owner's keys when they have none of their own. */
   shareKeys: z.boolean().optional(),
-  /** An existing agent preset id, or null for the In Progress column's agent. */
-  scoutPresetId: z.string().min(1).nullable().optional(),
   /** The PM's wake-up limits; null puts one back to its default. */
   pmWakeLimits: z
     .object({
@@ -137,7 +135,6 @@ export async function GET(req?: Request) {
       autoMerge: found.project.autoMerge,
       autoEscalate: found.project.autoEscalate,
       shareKeys: found.project.shareKeys,
-      scoutPresetId: found.project.scoutPresetId,
       pmWakeLimits: wakeLimits(await repository().pmWakeLimits(found.project.id)),
     });
   }
@@ -251,33 +248,27 @@ export async function PUT(req: Request) {
     return Response.json({ error: body.error.issues[0]?.message ?? "Malformed." }, { status: 400 });
   }
 
-  const { projectId, autoMerge, autoEscalate, shareKeys, scoutPresetId, pmWakeLimits } = body.data;
+  const { projectId, autoMerge, autoEscalate, shareKeys, pmWakeLimits } = body.data;
   const forProject =
-    autoMerge !== undefined || autoEscalate !== undefined || shareKeys !== undefined ||
-    scoutPresetId !== undefined || pmWakeLimits !== undefined;
+    autoMerge !== undefined || autoEscalate !== undefined || shareKeys !== undefined || pmWakeLimits !== undefined;
   if (forProject !== (projectId !== undefined)) {
     return Response.json(
-      { error: "autoMerge, autoEscalate, shareKeys, scoutPresetId, pmWakeLimits and projectId go together." },
+      { error: "autoMerge, autoEscalate, shareKeys, pmWakeLimits and projectId go together." },
       { status: 400 },
     );
   }
   if (projectId !== undefined) {
     const found = await ownedProject(user, projectId);
     if (found.refusal) return found.refusal;
-    if (scoutPresetId && !(await repository().presetForRun(scoutPresetId))) {
-      return Response.json({ error: "That agent does not exist." }, { status: 400 });
-    }
     if (autoMerge !== undefined) await repository().setAutoMerge(found.project.id, autoMerge);
     if (autoEscalate !== undefined) await repository().setAutoEscalate(found.project.id, autoEscalate);
     if (shareKeys !== undefined) await repository().setShareKeys(found.project.id, shareKeys);
-    if (scoutPresetId !== undefined) await repository().setScoutAgent(found.project.id, scoutPresetId);
     if (pmWakeLimits !== undefined) await repository().setPmWakeLimits(found.project.id, pmWakeLimits);
     return Response.json({
       ...(pmWakeLimits !== undefined && { pmWakeLimits: wakeLimits(await repository().pmWakeLimits(found.project.id)) }),
       ...(autoMerge !== undefined && { autoMerge }),
       ...(autoEscalate !== undefined && { autoEscalate }),
       ...(shareKeys !== undefined && { shareKeys }),
-      ...(scoutPresetId !== undefined && { scoutPresetId }),
     });
   }
 

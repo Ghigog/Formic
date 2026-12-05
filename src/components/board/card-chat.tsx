@@ -1,5 +1,6 @@
 "use client";
 
+import { ScoutAnt } from "./scout-agents";
 import { useDraft } from "./use-draft";
 import { EarlierMessages, useKeepPlace } from "./earlier-messages";
 import { useEffect, type FormEvent, type KeyboardEvent } from "react";
@@ -54,6 +55,11 @@ function Message({ m, question }: { m: CardChatMessageView; question?: string | 
         m.status === "failed" ? "text-crimson-text whitespace-pre-wrap" : "text-fg",
       )}
     >
+      {m.scout && (
+        <p className="text-clay mb-0.5 flex items-center gap-1 text-[11px] font-semibold">
+          <ScoutAnt size={12} /> Scout · second opinion
+        </p>
+      )}
       {m.status === "failed" ? m.content : <MarkdownLite text={m.content} keepLineBreaks />}
       {used && <p className="text-fg-subtle mt-1 font-mono text-[11px]">{used}</p>}
     </div>

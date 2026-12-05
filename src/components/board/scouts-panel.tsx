@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BoardCard } from "@/lib/domain/entities";
 import { columnFor } from "@/lib/domain/status";
+import { ScoutAnt } from "./scout-agents";
 
 interface ScoutView {
   id: string;
@@ -73,7 +74,7 @@ export function ScoutsPanel({ card, onChanged }: { card: BoardCard; onChanged: (
     }
   };
 
-  if (!canSend && !hasScouts) return null;
+  if (!canSend && !hasScouts) return <OpinionScoutButton card={card} onChanged={onChanged} />;
   const scouts = answer?.scouts ?? [];
   const swappable = card.status === "review" && !!card.scoutPick;
 
@@ -145,6 +146,55 @@ export function ScoutsPanel({ card, onChanged }: { card: BoardCard; onChanged: (
       {error && (
         <span role="alert" className="text-log-error text-[11px]">
           {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Outside In Progress a scout is a second opinion, not a build: it reads the
+ * card's work on the column's scout agent and answers in the card's chat.
+ */
+export function OpinionScoutButton({ card, onChanged }: { card: BoardCard; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const column = columnFor(card.status, card.stalledIn);
+  if (column === "in_progress" || column === "done") return null;
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/scouts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "opinion", cardId: card.id }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setSaid(res.ok ? { ok: true, text: "Scout sent: its opinion lands in the chat." } : { ok: false, text: body.error ?? "Could not send a scout." });
+      if (res.ok) onChanged();
+    } catch {
+      setSaid({ ok: false, text: "Could not send a scout." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div data-scouts className="flex items-center gap-1 text-[12px]">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void send()}
+        title="A second opinion on this card's work, from the column's scout agent"
+        className="border-line bg-card inline-flex items-center gap-1 rounded border px-2.5 py-1 font-medium whitespace-nowrap disabled:opacity-50"
+      >
+        <ScoutAnt size={12} />
+        Send a scout
+      </button>
+      {said && (
+        <span role={said.ok ? "status" : "alert"} className={said.ok ? "text-fg-muted text-[11px]" : "text-log-error text-[11px]"}>
+          {said.text}
         </span>
       )}
     </div>

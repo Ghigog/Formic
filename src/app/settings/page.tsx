@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { canSee, currentUser, ownerScope } from "@/lib/auth/user";
+import { canSee, currentUser } from "@/lib/auth/user";
 import { authMode } from "@/lib/auth/session";
 import { installUrl } from "@/lib/auth/github";
 import { accountFor } from "@/lib/auth/account";
@@ -44,7 +44,6 @@ export default async function SettingsPage({
           autoEscalate: current.autoEscalate,
           shareKeys: current.shareKeys,
           unlockAllSentinels: current.unlockAllSentinels,
-          scoutPresetId: current.scoutPresetId,
           pmWakeLimits: wakeLimits(await repository().pmWakeLimits(current.id)),
         }
     : null;
@@ -57,7 +56,6 @@ export default async function SettingsPage({
       merged={merged}
       installUrl={installUrl()}
       project={project}
-      presets={(await repository().listPresets(ownerScope(user))).map(({ id, name }) => ({ id, name }))}
       // Local mode only: with accounts, GitHub is each person's own connection.
       github={
         authMode() === "local"

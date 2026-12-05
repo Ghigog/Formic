@@ -129,13 +129,11 @@ function SparkIcon() {
 /** The composer: a line in the top bar on desktop, the shade's foot on mobile. */
 function Composer({
   a,
-  repoName,
   className,
   onAsked,
   toggle = true,
 }: {
   a: AssistantControls;
-  repoName: string;
   className?: string;
   onAsked?: () => void;
   /** The pull-down arrow. Off inside the shade, which has its own. */
@@ -221,7 +219,7 @@ function Composer({
               ? "Answering… you can keep typing"
               : a.questions
                 ? `The PM has ${a.questions === 1 ? "a question" : `${a.questions} questions`} for you…`
-                : `Ask the PM about ${repoName}…`
+                : "New ticket?"
           }
           aria-label="Ask the PM"
           className={cn(
@@ -302,7 +300,7 @@ export function AskBox({
 }) {
   return (
     <div data-tour="chat" className="relative w-full max-w-[520px]">
-      <Composer a={a} repoName={repoName} />
+      <Composer a={a} />
       <UnreadCount n={a.unread ?? 0} withQuestions={false} />
       <Shade
         a={a}
@@ -1027,7 +1025,6 @@ function Shade({
         {withComposer ? (
           <Composer
             a={a}
-            repoName={repoName}
            
             toggle={false}
             className="flex-1"

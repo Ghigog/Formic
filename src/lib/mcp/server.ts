@@ -1,5 +1,6 @@
 import "server-only";
 
+import { inTheirWords } from "@/lib/domain/chat";
 import { workedOn } from "@/lib/agents/limit-lift";
 import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -30,6 +31,7 @@ import {
   cardStatus,
   closeCard,
   gateOptional,
+  wordsInPmTurn,
   mergePullRequest,
   openPullRequest,
   proposeCard,
@@ -74,6 +76,7 @@ export const PM_TOOLS = [
   "merge_pull_request",
   "add_follow_up",
   "propose_card",
+  "send_scout",
 ] as const;
 
 const wrongBoard = () => reply({ ok: false, error: WRONG_BOARD });
@@ -151,7 +154,9 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
     },
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
-      return reply(gated || (await createBacklogCard(caller, input)));
+      if (gated) return reply(gated);
+      const rawRequest = scope ? inTheirWords(input.rawRequest, await wordsInPmTurn(input.board)) : input.rawRequest;
+      return reply(await createBacklogCard(caller, { ...input, rawRequest }));
     }),
   );
   server.registerTool(
@@ -162,7 +167,9 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
     },
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
-      return reply(gated || (await createTodoCard(caller, input)));
+      if (gated) return reply(gated);
+      const rawRequest = scope ? inTheirWords(input.rawRequest, await wordsInPmTurn(input.board)) : input.rawRequest;
+      return reply(await createTodoCard(caller, { ...input, rawRequest }));
     }),
   );
   server.registerTool(
@@ -186,6 +193,10 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
             }),
           )
           .min(1),
+        decidedAgainst: z
+          .array(z.string().trim().min(1))
+          .optional()
+          .describe("Ideas the conversation turned down, each with why in one line, so no agent brings one back."),
       },
     },
     onBoard(async (input) => {
@@ -193,7 +204,7 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
       if (gated) return reply(gated);
       // An Epic lands in To Do ready to run: a start, which a wake-up makes once.
       if (scope && !(await mayStartWork({ user, scope }, input.board, ""))) return reply({ ok: false, error: ONE_START });
-      return reply(await createEpic(caller, input));
+      return reply(await createEpic(caller, { ...input, ...(scope && { words: await wordsInPmTurn(input.board) }) }));
     }),
   );
   server.registerTool(
@@ -262,6 +273,19 @@ function registerPmTools(server: McpServer, pm: PmCaller): void {
       annotations: readHint,
     },
     async (input) => reply(await cardStatus(pm, input)),
+  );
+  server.registerTool(
+    "send_scout",
+    {
+      description:
+        "Sends a scout to explore something before anything is planned: what exists, what it would touch, what is hard, and the questions that would change the answer. It runs on the chat's scout agent, changes nothing, and its findings land in the board chat after your turn.",
+      inputSchema: { board: z.string(), brief: z.string().trim().min(1).max(2_000) },
+    },
+    async (input) => {
+      if (input.board !== pm.scope.projectId) return wrongBoard();
+      const { sendChatScout } = await import("@/lib/assistant/scout");
+      return reply({ ok: true, value: await sendChatScout(pm.scope.projectId, input.brief) });
+    },
   );
   server.registerTool(
     "rerun_checks",

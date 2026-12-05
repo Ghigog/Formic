@@ -2,7 +2,7 @@ import "server-only";
 
 import { repository } from "@/lib/db";
 import type { ProjectSummary, UserRecord } from "@/lib/db/repository";
-import type { AgentPreset, ColumnAgents } from "@/lib/domain/entities";
+import type { AgentPreset, ColumnAgents, ScoutAgents, ScoutSlot } from "@/lib/domain/entities";
 import type { ColumnId } from "@/lib/domain/status";
 import { DEFAULT_ALLOWANCE_WINDOW_DAYS } from "@/lib/domain/limit-settings";
 import { authMode } from "@/lib/auth/session";
@@ -25,11 +25,14 @@ export interface AgentView {
   presets: AgentPreset[];
   columns: ColumnAgents;
   assistant: string | null;
+  /** The agent each column's scouts run on, for the board's owner; null for a member, who cannot set them. */
+  scouts: ScoutAgents | null;
 }
 
 export async function agentView(project: ProjectSummary | null, user: UserRecord): Promise<AgentView> {
   const view = await pickedAgents(project, user);
-  return { ...view, presets: await withAllowanceUsed(view.presets) };
+  const scouts = project && !memberOf(project, user) ? await repository().scoutAgents(project.id) : null;
+  return { ...view, scouts, presets: await withAllowanceUsed(view.presets) };
 }
 
 /**
@@ -55,7 +58,7 @@ async function withAllowanceUsed(presets: AgentPreset[], now = Date.now()): Prom
   });
 }
 
-async function pickedAgents(project: ProjectSummary | null, user: UserRecord): Promise<AgentView> {
+async function pickedAgents(project: ProjectSummary | null, user: UserRecord): Promise<Omit<AgentView, "scouts">> {
   const repo = repository();
   const own = await repo.listPresets(ownerScope(user));
   if (!project) return { presets: own, columns: {}, assistant: null };
@@ -95,6 +98,21 @@ export async function assignAgent(
   if (memberOf(project, user)) return repo.setMemberAgent(project.id, user.id, slot, presetId);
   if (slot === "assistant") return repo.setAssistantAgent(project.id, presetId);
   return repo.setColumnAgent(project.id, slot, presetId);
+}
+
+/**
+ * Marks the agent a column's scouts run on, or clears it (null) so they run on
+ * the column's own. Scouts run on the board's keys, so only its owner marks one.
+ */
+export async function assignScout(
+  project: ProjectSummary,
+  user: UserRecord,
+  slot: ScoutSlot,
+  presetId: string | null,
+): Promise<ScoutAgents | null> {
+  if (memberOf(project, user)) return null;
+  await repository().setScoutAgent(project.id, slot, presetId);
+  return repository().scoutAgents(project.id);
 }
 
 /** Whether this person may change the board's own settings, such as column limits. */

@@ -17,6 +17,8 @@ export interface CardChatMessageView {
   tokensIn?: number;
   tokensOut?: number;
   costCents?: number;
+  /** A scout's second opinion, not the column's agent. */
+  scout?: boolean;
 }
 
 interface State {

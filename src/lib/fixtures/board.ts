@@ -157,10 +157,14 @@ export const FIXTURE_CARDS: BoardCard[] = [
       {
         question: "Should the digest go out weekly or daily?",
         why: "It sets how often the job runs and how much each email holds.",
+        proposal: "Weekly.",
+        because: "A daily digest of a quiet board is mostly empty.",
       },
       {
         question: "Who receives it: every member or only owners?",
         why: "Members need an unsubscribe link; owners do not.",
+        proposal: "Every member, with an unsubscribe link.",
+        because: "Members are the ones who miss what changed.",
       },
     ]),
   }),
@@ -179,7 +183,12 @@ export const FIXTURE_CARDS: BoardCard[] = [
     agentRole: "architect",
     model: "claude-opus-5",
     blockedReason: questionReason("The Architect Agent", [
-      { question: "Should exports be CSV or JSON?", why: "It decides which serializer the ticket builds." },
+      {
+        question: "Should exports be CSV or JSON?",
+        why: "It decides which serializer the ticket builds.",
+        proposal: "CSV.",
+        because: "The people asking open exports in a spreadsheet.",
+      },
     ]),
   }),
   card({

@@ -24,7 +24,7 @@ export { PM_ACCOUNT_WAKES, PM_QUESTION_CAP, PM_WAKE_DEFAULTS, PM_WAKE_RANGE, fix
  */
 
 const HOUR_MS = 60 * 60 * 1000;
-const WAKES: ReadonlySet<PmWakeKind> = new Set(["question", "stall"]);
+const WAKES: ReadonlySet<PmWakeKind> = new Set(["question", "stall", "recheck"]);
 
 function startOfUtcDay(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -63,7 +63,7 @@ export async function admitWake(input: {
   cardKey: string;
   /** The ticket branch's head, or "" when it has none. */
   head: string;
-  kind: "question" | "stall";
+  kind: "question" | "stall" | "recheck";
   now: Date;
 }): Promise<WakeVerdict> {
   const { projectId, cardId, head, kind, now } = input;

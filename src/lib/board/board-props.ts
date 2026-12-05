@@ -30,7 +30,7 @@ export async function boardPropsFor(project: ProjectSummary, user: UserRecord): 
   const provider = process.env.SANDBOX_PROVIDER ?? "local";
   // The viewer's own keys: on a shared board, theirs are what their runs use.
   const credentials = withActor(user.id, () => credentialsForProject(project)).catch(() => null);
-  const [cards, { presets, columns: columnAgents }, columnOverrides, sentinels, agentUsage, hasCi, noSandboxKey, tourSeen, pmReadAt, hasE2bKey] = await Promise.all([
+  const [cards, { presets, columns: columnAgents, scouts: scoutAgents }, columnOverrides, sentinels, agentUsage, hasCi, noSandboxKey, tourSeen, pmReadAt, hasE2bKey] = await Promise.all([
     repo.boardCards(project.id),
     agentView(project, user),
     repo.columnOverrides(project.id),
@@ -88,6 +88,7 @@ export async function boardPropsFor(project: ProjectSummary, user: UserRecord): 
     baseBranch: project.baseBranch,
     initialPresets: presets,
     initialColumnAgents: columnAgents,
+    initialScoutAgents: scoutAgents,
     initialOverrides: columnOverrides,
     initialAgentUsage: agentUsage,
     initialTokenWindow: {

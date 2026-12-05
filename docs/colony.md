@@ -148,7 +148,9 @@ depends on merged (`src/lib/coder/scouts.ts`).
 1. **Each scout is a copy of the ticket**, off the board, numbered after it
    (`T-1-s1`, `T-1-s2`). It gets the ticket's notes plus one approach, in
    order: the smallest change, the most robust, the cleanest, a different
-   route. Each may run on its own agent template; unset, the column's.
+   route. Scouts run on the agent the column's agent menu marks with the
+   ant (the board's owner moves it); unmarked, on the column's own. With
+   auto-scouting on, the ant is gold.
 2. **They run like any ticket**, on any path (sandbox, loop job or CLI job),
    each on its own branch. The parent holds the file reservation for all of
    them. A scout opens no pull request: its work stops at its branch.
@@ -172,6 +174,18 @@ which is also kept as a note. Run again, it is worked the ordinary way.
 
 Moving a scouting ticket out of In Progress calls its scouts back: each stops
 at its next turn.
+
+### Scouts in the other columns
+
+Outside In Progress a scout builds nothing: it is a second opinion.
+
+- **Backlog, To Do, In Review:** "Send a scout" in the card's drawer. The
+  column's scout agent reads the card's work and says in its chat where it
+  agrees, where it does not, and what it would ask the person. It acts on
+  nothing (`src/lib/agents/scout-opinion.ts`).
+- **The PM chat:** the PM sends a scout (`send_scout`) to explore an idea
+  before anything is planned, on the chat's scout agent. Its findings land in
+  the chat, and the PM reads them on its next turn (`src/lib/assistant/scout.ts`).
 
 ## Auto-scouting
 

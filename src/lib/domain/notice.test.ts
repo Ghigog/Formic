@@ -140,8 +140,8 @@ describe("a blocked card that waits on a fix", () => {
 describe("classifyNotice for a question", () => {
   it("titles it with the first question and describes it with the waiting line and the questions", () => {
     const blockedReason = questionReason("The Product Agent", [
-      { question: "Which format?", why: "It sets the export." },
-      { question: "Who reads it?", why: "" },
+      { question: "Which format?", why: "It sets the export.", proposal: "", because: "" },
+      { question: "Who reads it?", why: "", proposal: "", because: "" },
     ]);
     const n = classifyNotice({ status: "blocked", stalledIn: "backlog", blockedReason });
     expect(n?.severity).toBe("question");

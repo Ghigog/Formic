@@ -86,8 +86,9 @@ What bounds a Claude Code PM's resumable session (docs/plans/pm-chat.md).
 
 ## The PM's wake-ups
 
-A ticket that stops, or an agent's question, wakes the board's PM on its
-own (`src/lib/pm/questions.ts`). These bound that, so it never runs away with
+A ticket that stops, an agent's question, or a spec change with unstarted
+dependents wakes the board's PM on its own (`src/lib/pm/questions.ts`,
+`src/lib/pm/recheck.ts`). These bound that, so it never runs away with
 the person's Claude usage (`src/lib/pm/wake-gate.ts`, docs/plans/pm-chat.md
 safety rows 3 and 5). Only wake-ups count: a message the person types is
 never held. Past a limit the PM says so once in the chat, and the ticket

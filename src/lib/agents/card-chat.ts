@@ -7,7 +7,7 @@ import { MODELS } from "./anthropic";
 import { applyCardAction, cardActionSchema, CARD_ACTIONS_GUIDE, type CardAction } from "./card-actions";
 import { scopeAsked } from "@/lib/coder/scope-request";
 import { claudeSpeak, openAiSpeak, runChatLoop, type Speak, type ToolDef } from "./chat-loop";
-import { DISPLAY_RULE, MOCKUP_RULE } from "./prompts";
+import { DISPLAY_RULE, MOCKUP_RULE, SCOUT_OPINION_RULE } from "./prompts";
 import { truncate } from "./coding-loop";
 import { launch } from "./pipeline";
 import { columnChatAgentFor } from "./presets";
@@ -277,7 +277,7 @@ async function systemPrompt(
 function history(messages: CardChatMessage[]): Array<{ role: "user" | "assistant"; content: string }> {
   return messages
     .filter((m) => m.status === "done" && m.content.trim())
-    .map((m) => ({ role: m.role, content: m.content }));
+    .map((m) => ({ role: m.role, content: m.scout ? `[A scout's second opinion, not yours] ${m.content}` : m.content }));
 }
 
 /* ------------------------------------------------------------------------ */
@@ -492,6 +492,8 @@ async function reply(
 
     const column = columnFor(card.status, card.stalledIn);
     const agent = await columnChatAgentFor(projectId, column);
+    // A scout's second opinion reads, and acts on nothing.
+    const scout = !!all.find((m) => m.id === messageId)?.scout;
 
     if (agent.kind === "none" || agent.kind === "limited") {
       if (answered) {
@@ -510,7 +512,10 @@ async function reply(
     const project = await projectFor(projectId);
     const past = history(all.filter((m) => m.id !== messageId));
     const brief = agent.kind === "cli" ? agent.agent.brief : agent.brief;
-    const system = (await systemPrompt(card, project.repoFullName, brief)) + (answered ? answeredGuide(answered) : "");
+    const system =
+      (await systemPrompt(card, project.repoFullName, brief)) +
+      (answered ? answeredGuide(answered) : "") +
+      (scout ? `\n\n${SCOUT_OPINION_RULE}` : "");
 
     if (agent.kind === "cli") {
       const { startCliCardChat } = await import("@/lib/runner/runner");
@@ -519,7 +524,7 @@ async function reply(
         messageId,
         cardKey: card.key,
         agent: agent.agent,
-        prompt: cliPrompt(system, past),
+        prompt: cliPrompt(system, past, { scout }),
       });
       if (failure) {
         await finish(messageId, { content: failure, status: "failed" });
@@ -537,11 +542,11 @@ async function reply(
     agentPresetId = agent.presetId;
     let speak: Speak;
     if (info.kind === "anthropic") {
-      speak = claudeSpeak(agent.apiKey, agent.model ?? MODELS.product, system, past, TOOL_DEFS);
+      speak = claudeSpeak(agent.apiKey, agent.model ?? MODELS.product, system, past, scout ? FILE_TOOL_DEFS : TOOL_DEFS);
     } else {
       if (!agent.apiKey) throw new Error(`This agent has no ${info.label} API key. Edit it and add one.`);
       if (!agent.model) throw new Error(`This agent has no ${info.label} model. Edit it and pick one.`);
-      speak = openAiSpeak(info, agent.apiKey, agent.model, system, past, TOOL_DEFS);
+      speak = openAiSpeak(info, agent.apiKey, agent.model, system, past, scout ? FILE_TOOL_DEFS : TOOL_DEFS);
     }
 
     const creds = await credentialsForProject(project);
@@ -550,6 +555,7 @@ async function reply(
     let proven = false;
     const act = async (action: CardAction) => {
       if (answered) return "Not done: the work already started again with their answer.";
+      if (scout) return "Not done: a scout acts on nothing.";
       // The model is acting, so its account has usage: lifted before the
       // action, so a restart it asks for is not held by a stale mark.
       if (!proven) {
@@ -624,7 +630,21 @@ const cliAnswerSchema = z.object({
 export function cliPrompt(
   system: string,
   past: Array<{ role: "user" | "assistant"; content: string }>,
+  { scout = false }: { scout?: boolean } = {},
 ): string {
+  if (scout) {
+    return [
+      system,
+      "",
+      "You are running in a checkout of the repository: read it directly.",
+      "",
+      "The conversation so far, oldest first.",
+      "",
+      ...past.map((m) => `### ${m.role === "user" ? "Person" : "Agent"}\n${m.content}\n`),
+      "Do not change, create or delete any file. Write your opinion, in Markdown, to the file named by the FORMIC_OUTPUT environment variable, as one JSON object and nothing else:",
+      '  {"reply": "<your opinion>", "actions": []}',
+    ].join("\n");
+  }
   return [
     system,
     "",
@@ -677,6 +697,8 @@ export async function finishCliCardChat(
     // so a restart it asks for is not held by a stale mark.
     await workedOn(projectId, message.agentPresetId);
     const parsed = cliAnswerSchema.safeParse(raw);
+    // A scout's answer is words only: anything it asked to do is dropped.
+    if (parsed.success && message.scout) parsed.data.actions = [];
     if (!parsed.success) {
       await finish(messageId, { content: answerText.trim(), status: "done" });
     } else {

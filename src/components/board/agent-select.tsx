@@ -12,6 +12,7 @@ import { modelLabel } from "@/lib/agents/models";
 import { provider as providerInfo, shortModelName } from "@/lib/llm/providers";
 import { AutoTour } from "@/components/onboarding/tour";
 import { ProviderLogo } from "./provider-logo";
+import { ScoutAnt, useScoutAgents } from "./scout-agents";
 import { compact } from "@/components/ui/compact-number";
 import { formatCountdown, useCountdown } from "@/lib/hooks/use-countdown";
 
@@ -53,6 +54,10 @@ export function AgentSelect({
   // The PM's agents have no column; a column lists only its own.
   const owner = isAssistant ? null : slot;
   const name = isAssistant ? "The PM's agent" : `Agent for ${COLUMN_LABELS[slot]}`;
+  const scouts = useScoutAgents();
+  // The ant sits on the agent marked for this column's scouts, else on the column's own.
+  const marked = scouts?.agents[slot];
+  const scoutId = marked ?? selected?.id;
 
   useEffect(() => {
     if (!open) return;
@@ -80,6 +85,16 @@ export function AgentSelect({
       await onAssign(presetId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not change the agent.");
+    }
+  }
+
+  async function markScout(presetId: string) {
+    setError(null);
+    try {
+      // The ant on the marked agent again puts scouts back on the column's own.
+      await scouts?.mark(slot, marked === presetId ? null : presetId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not change the scout.");
     }
   }
 
@@ -205,6 +220,22 @@ export function AgentSelect({
                   </span>
                   {selected?.id === p.id && <Check />}
                 </button>
+                {scouts && (
+                  <button
+                    type="button"
+                    aria-pressed={scoutId === p.id}
+                    aria-label={scoutId === p.id ? `Scouts run on ${p.name}` : `Send scouts with ${p.name}`}
+                    title={scoutId === p.id ? `Scouts run on ${p.name}` : `Send scouts with ${p.name}`}
+                    data-scout-ant={scoutId === p.id ? "on" : "off"}
+                    onClick={() => void markScout(p.id)}
+                    className={cn(
+                      "ml-0.5 inline-flex size-11 shrink-0 items-center justify-center rounded-md md:size-7",
+                      scoutId === p.id ? "text-clay" : "text-muted/40 hover:text-muted hover:bg-cream",
+                    )}
+                  >
+                    <ScoutAnt gold={scoutId === p.id && scouts.auto} />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label={`Edit ${p.name}`}

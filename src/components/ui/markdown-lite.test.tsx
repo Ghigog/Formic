@@ -69,8 +69,8 @@ describe("MarkdownLite", () => {
 
   it("keeps each question's Why inside its numbered item", () => {
     const reason = questionReason("Ada", [
-      { question: "Which plan?", why: "It sets the price." },
-      { question: "Which colour?", why: "Brand." },
+      { question: "Which plan?", why: "It sets the price.", proposal: "", because: "" },
+      { question: "Which colour?", why: "Brand.", proposal: "", because: "" },
     ]);
     const { container } = render(<MarkdownLite text={questionMessage(reason)} keepLineBreaks />);
     expect(container.querySelectorAll("ol")).toHaveLength(1);

@@ -181,7 +181,7 @@ describe("the assistant", () => {
     });
   });
 
-  it("proposes board changes without making them", async () => {
+  it("adds the tickets the person asked for at once", async () => {
     await useAgent("groq");
     const before = (await repository().boardCards(PROJECT)).length;
     fakeProvider([
@@ -195,15 +195,45 @@ describe("the assistant", () => {
           }),
         ],
       },
-      { role: "assistant", content: "I proposed an Epic with two tickets." },
+      { role: "assistant", content: "I added an Epic with two tickets." },
     ]);
     const pending = await ask("Turn the list into tickets");
 
     await answer(PROJECT, pending.id);
 
+    expect((await reload(pending.id)).proposals).toHaveLength(0);
+    const cards = await repository().boardCards(PROJECT);
+    expect(cards.length).toBe(before + 1 + TICKETS.length);
+    // The spec keeps what the person said, not only the PM's summary of it.
+    const epic = cards.find((c) => c.kind === "epic" && c.title === "Export")!;
+    expect((await repository().epicDetail(epic.id))!.rawRequest).toBe(
+      "CSV export\n\nIn the person's words:\n> Turn the list into tickets",
+    );
+  });
+
+  it("proposes board changes it was not asked for without making them", async () => {
+    await useAgent("groq");
+    const before = (await repository().boardCards(PROJECT)).length;
+    fakeProvider([
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          call("c1", "propose", {
+            summary: "Close it",
+            action: { type: "close_card", key: "EPIC-1", reason: "Nobody needs it." },
+          }),
+        ],
+      },
+      { role: "assistant", content: "I proposed closing it." },
+    ]);
+    const pending = await ask("What is stale?");
+
+    await answer(PROJECT, pending.id);
+
     const done = await reload(pending.id);
     expect(done.proposals).toHaveLength(1);
-    expect(done.proposals[0]).toMatchObject({ summary: "Add the export tickets", state: "proposed" });
+    expect(done.proposals[0]).toMatchObject({ summary: "Close it", state: "proposed" });
     expect(await repository().boardCards(PROJECT)).toHaveLength(before);
   });
 
@@ -279,6 +309,25 @@ describe("the chat's queue", () => {
     expect(launched.map((l) => l.label)).toEqual([`assistant answer ${second!.id}`, `assistant answer ${third!.id}`]);
   });
 
+  it("answers messages sent while the PM works in one turn that reads them all", async () => {
+    await useAgent("groq");
+    fakeProvider([{ role: "assistant", content: "First." }]);
+    const [first] = await askSpeakers("the login button is grey", ["assistant"]);
+    const [second] = await askSpeakers("the footer link 404s", ["assistant"]);
+    const [third] = await askSpeakers("search ignores accents", ["assistant"]);
+
+    await answer(PROJECT, first!.id);
+
+    expect(launched.map((l) => l.label)).toEqual([`assistant answer ${third!.id}`]);
+    expect(await reload(second!.id)).toBeNull();
+    const sent = fakeProvider([{ role: "assistant", content: "Logged both." }]);
+    await launched[0]!.work();
+    const said = JSON.stringify(sent[0]!.messages);
+    expect(said).toContain("the footer link 404s");
+    expect(said).toContain("search ignores accents");
+    expect(await reload(third!.id)).toMatchObject({ status: "done", content: "Logged both." });
+  });
+
   it("stops a queued reply without starting the running one again", async () => {
     await useAgent("groq");
     const [first, second] = await askSpeakers("hi", ["assistant", "assistant"]);
@@ -301,6 +350,36 @@ describe("the chat's queue", () => {
     const said = JSON.stringify(sent[0]!.messages);
     expect(said).toContain("first question");
     expect(said).not.toContain("second question");
+  });
+});
+
+describe("a scout sent from the chat", () => {
+  it("is sent by the PM, answers after its turn on the chat's scout agent, and can only read", async () => {
+    await useAgent("groq");
+    const scoutAgent = await savePreset({ name: "scout", provider: "groq", model: "llama-scout", prompt: "", apiKey: "gsk_test" });
+    await repository().setScoutAgent(PROJECT, "assistant", scoutAgent.id);
+    const sent = fakeProvider([
+      { role: "assistant", content: null, tool_calls: [call("c1", "send_scout", { brief: "Can we add CSV export?" })] },
+      { role: "assistant", content: "A scout is looking." },
+    ]);
+    const [reply] = await askSpeakers("I want exports, not sure how", ["assistant"]);
+
+    await answer(PROJECT, reply!.id);
+
+    const { messages } = await repository().assistantMessages(PROJECT);
+    const scout = messages.find((m) => m.speaker === "scout")!;
+    expect(scout).toMatchObject({ status: "pending", kind: "guest" });
+    expect(messages.some((m) => m.kind === "notice" && m.content.includes("Can we add CSV export?"))).toBe(true);
+    expect(launched.map((l) => l.label)).toEqual([`assistant answer ${scout.id}`]);
+    expect(sent[0]!.model).toBe("llama-3.3-70b");
+
+    const looked = fakeProvider([{ role: "assistant", content: "Export lives in one route; the hard part is big boards." }]);
+    await launched[0]!.work();
+    expect(looked[0]!.model).toBe("llama-scout");
+    const tools = (looked[0]!.tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
+    expect(tools).toEqual(["list_files", "read_file", "card_status"]);
+    expect(JSON.stringify(looked[0]!.messages)).toContain("You are a scout");
+    expect(await reload(scout.id)).toMatchObject({ status: "done", content: "Export lives in one route; the hard part is big boards." });
   });
 });
 
@@ -360,7 +439,7 @@ describe("the PM, relaying questions", () => {
       status: "blocked",
       stalledIn: "backlog",
       stage: 2,
-      reason: questionReason("The Product Agent", [{ question: "Should a tap ever ring it?", why: "Misclicks." }]),
+      reason: questionReason("The Product Agent", [{ question: "Should a tap ever ring it?", why: "Misclicks.", proposal: "", because: "" }]),
     });
     await useAgent("groq");
     const sent = fakeProvider([

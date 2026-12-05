@@ -9,6 +9,8 @@ import type {
   BoardCard,
   CardKind,
   ColumnAgents,
+  ScoutAgents,
+  ScoutSlot,
   ColumnOverride,
   ColumnOverrides,
   PlanStep,
@@ -259,6 +261,8 @@ export interface CardChatMessage {
   tokensIn: number;
   tokensOut: number;
   costCents: number;
+  /** A scout's second opinion: it acts on nothing (src/lib/agents/scout-opinion.ts). */
+  scout: boolean;
   createdAt: Date;
 }
 
@@ -596,8 +600,6 @@ export interface ProjectSummary {
   colonyReserve: number;
   /** Whether idle reserve slots send scouts out on their own. */
   autoScout: boolean;
-  /** The saved agent scouts run on. Null: the In Progress column's agent. */
-  scoutPresetId: string | null;
   /** Whether members may run on the owner's keys and agents when they have none. Off by default. */
   shareKeys: boolean;
 }
@@ -927,7 +929,7 @@ export interface PmSessionRepository {
 }
 
 /** What the PM did on its own: a wake-up, a commit it landed on a ticket's branch, or a limit it said. */
-export type PmWakeKind = "question" | "stall" | "landed" | "fix-cap" | "hourly" | "daily" | "account" | "question-cap" | "started";
+export type PmWakeKind = "question" | "stall" | "recheck" | "landed" | "fix-cap" | "hourly" | "daily" | "account" | "question-cap" | "started";
 
 export interface NewPmWake {
   projectId: string;
@@ -1355,7 +1357,9 @@ export interface AgentRepository {
   setAutoMerge(projectId: string, autoMerge: boolean): Promise<void>;
   /** The colony's size, reserve and auto-scouting (docs/colony.md). */
   setColony(projectId: string, colony: { colonyMode: "auto" | "manual" | "off"; colonySize: number | null; colonyReserve: number; autoScout: boolean }): Promise<void>;
-  setScoutAgent(projectId: string, presetId: string | null): Promise<void>;
+  /** The saved agent each column's scouts run on; a column not named uses its own agent. */
+  scoutAgents(projectId: string): Promise<ScoutAgents>;
+  setScoutAgent(projectId: string, slot: ScoutSlot, presetId: string | null): Promise<void>;
   setAutoEscalate(projectId: string, autoEscalate: boolean): Promise<void>;
   setUnlockAllSentinels(projectId: string, unlockAllSentinels: boolean): Promise<void>;
   /** Records that the offer to unlock every Sentinel was dismissed. Keeps the first time. */
@@ -1374,6 +1378,8 @@ export interface ConversationRepository {
   assistantMessage(id: string): Promise<AssistantMessage | null>;
   /** The oldest pending assistant message (of one role, if given), or null. */
   pendingAssistantMessage(projectId: string, role?: "user" | "assistant"): Promise<AssistantMessage | null>;
+  /** Removes replies that are still pending and never started; one that started is kept. */
+  dropQueuedReplies(ids: string[]): Promise<void>;
   /** The newest assistant answer that is not pending, or null. */
   lastAssistantAnswer(projectId: string): Promise<AssistantMessage | null>;
   addAssistantMessage(input: {
@@ -1409,6 +1415,7 @@ export interface ConversationRepository {
     role: "user" | "assistant";
     content: string;
     status?: CardChatMessage["status"];
+    scout?: boolean;
   }): Promise<CardChatMessage>;
   updateCardChatMessage(
     id: string,

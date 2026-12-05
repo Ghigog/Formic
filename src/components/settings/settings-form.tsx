@@ -16,7 +16,6 @@ import { NotificationsSection } from "@/components/settings/notifications-sectio
 import { AccessTokensSection, type Token as AccessToken } from "@/components/settings/access-tokens-section";
 import { McpSetupSection } from "@/components/settings/mcp-setup-section";
 import { EffortSection } from "@/components/settings/effort-section";
-import { ScoutAgentSection } from "@/components/settings/scout-agent-section";
 import { RunnerSection } from "@/components/settings/runner-section";
 import type { LimitSetting } from "@/lib/budget/budget-for";
 import type { PushPreferences } from "@/lib/db/repository";
@@ -42,8 +41,6 @@ interface ProjectSetting {
   shareKeys?: boolean;
   /** Whether every Sentinel is unlocked whatever the colony's level. */
   unlockAllSentinels?: boolean;
-  /** The saved agent that runs scouts; null follows the column. */
-  scoutPresetId?: string | null;
   /** The PM's wake-up limits, as they apply now. */
   pmWakeLimits?: PmWakeLimits;
   /** Whether this person owns the board; only owners change its settings. On when omitted. */
@@ -292,7 +289,6 @@ export function SettingsForm({
   accessTokens,
   mcpEndpoint,
   vapidPublicKey = null,
-  presets = [],
   githubError = null,
   gitlabError = null,
   merged = false,
@@ -321,8 +317,6 @@ export function SettingsForm({
   accessTokens?: AccessToken[];
   mcpEndpoint?: string;
   vapidPublicKey?: string | null;
-  /** Saved agents the scout picker offers. */
-  presets?: { id: string; name: string }[];
 }) {
   // A board shared with this person does not show the owner's settings.
   const own = project?.owner === false ? null : project;
@@ -409,14 +403,6 @@ export function SettingsForm({
         )}
 
         {own && <RunnerSection />}
-
-        {own && (
-          <ScoutAgentSection
-            projectId={own.id}
-            presets={presets}
-            initial={own.scoutPresetId ?? null}
-          />
-        )}
 
         <SoundSection />
         <ToursSection />

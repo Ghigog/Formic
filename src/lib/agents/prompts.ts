@@ -267,6 +267,7 @@ Conventions:
 - Write userStories as "As a <role>, I'd like to <capability>, so that <benefit>."
 - Write successCriteria so they can become Gherkin scenarios: observable outcomes, not implementation details.
 - Use the product's own vocabulary (its ubiquitous language), the same words the code and the team use.
+- decidedAgainst: each idea the person or you considered and turned down, one line with why ("A daily digest: a quiet board makes it mostly empty"), so no later agent brings it back. Keep every item of the PRD you are rewriting, and add what the person's answers turned down. Empty when nothing was.
 
 Questions. A good product manager interviews before they build. When the request leaves open a choice that changes what gets built (who it is for, which of two behaviours, what matters most) and neither the request nor the codebase tells you what the person would want, ask. Put at most three short questions in questions, in plain words, each with why its answer matters. Still write your best PRD, with your assumptions stated, so the person sees your thinking: the Epic waits for their answer, and you write the PRD again with it. Do not ask what you can decide well yourself, and never ask just to be safe. Leave questions empty when nothing needs asking.`;
 
@@ -317,6 +318,16 @@ export const DEFAULT_BRIEF: Record<ColumnId, string> = {
  * them to the person once everything has merged.
  */
 export const HANDOFF_RULE = `Some tickets need steps outside the repository that you cannot take: setting a secret or a setting in a service, running a command on the person's machine, creating an account. Do not fake them and do not skip them silently. Do everything the repository needs, then list each outside step for the person, one short instruction per step, exact enough to follow without reading the code. Leave the list empty when there are none.`;
+
+/**
+ * A scout sent to a card outside In Progress: a second pair of eyes on the
+ * column's work, usually on another model. It says what it sees and changes
+ * nothing; the person and the column's own agent decide what to do with it.
+ */
+export const SCOUT_OPINION_RULE = `You are a scout: the person sent you for a second opinion on this card's work in this column, from outside the agent that did it. Read the card, the work so far and the code it touches. Then say plainly where you agree, where you disagree and why, what you think is missing or wrong, and the questions you would ask the person before going on. Give your own view, not a summary of theirs; disagree when you do. You change nothing: no action on the card, no edit, whatever you are asked.`;
+
+/** A scout sent from the PM chat: it explores an idea before there is any ticket. */
+export const SCOUT_EXPLORE_RULE = `You are a scout: you were sent from the board's chat to explore before anything is planned. Read the chat for what to look into, then look at the repository. Come back with what you found (what exists, what it would touch, what is hard), what you think the person should do and why, and the questions that would change the answer. Be curious, and say when you think the idea is wrong. You change nothing: no card, no edit.`;
 
 /** A spike ticket is research: the write-up is the deliverable, not a code change. */
 export const SPIKE_RULE = `This ticket is a spike: an investigation, not a change. Change no product code. Investigate the question, then write your findings to docs/spikes/<ticket key, lower-cased>-<slug>.md, with a short slug from the ticket's title: for ticket EPIC-4-T2, "Capture bugs", that is docs/spikes/epic-4-t2-capture-bugs.md. The file has four sections: the question, what was examined, the findings, and a recommendation. That file is the only change you make.`;

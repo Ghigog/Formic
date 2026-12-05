@@ -112,6 +112,7 @@ export class MockProductAgent implements ProductAgent {
         "UI surface wired to the endpoints",
         "Unit coverage for the non-trivial logic",
       ],
+      decidedAgainst: [],
       outOfScope: [
         "Analytics instrumentation",
         "Migration of existing records",
@@ -150,8 +151,18 @@ export class MockProductAgent implements ProductAgent {
     // Product Agent that cannot tell what the person wants and asks.
     const questions = /\bask me\b/i.test(input.rawRequest)
       ? [
-          { question: "Who should be able to see this?", why: "It decides whether the data needs per-person access." },
-          { question: "Does it replace the current screen?", why: "Replacing it means a migration." },
+          {
+            question: "Who should be able to see this?",
+            why: "It decides whether the data needs per-person access.",
+            proposal: "Everyone on the board.",
+            because: "Boards are already shared that way.",
+          },
+          {
+            question: "Does it replace the current screen?",
+            why: "Replacing it means a migration.",
+            proposal: "Keep the current screen beside it for now.",
+            because: "No migration until the new one has proven itself.",
+          },
         ]
       : undefined;
 

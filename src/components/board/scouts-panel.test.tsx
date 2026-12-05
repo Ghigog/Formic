@@ -72,9 +72,18 @@ describe("the scouts panel", () => {
     await waitFor(() => expect(posts).toEqual([{ action: "swap", ticketId: card.id, scoutId: "s2" }]));
   });
 
-  it("shows nothing on a ticket in To Do without scouts", () => {
+  it("offers a second-opinion scout on a ticket in To Do, sent to its chat", async () => {
+    const posts = serve({ why: null, scouts: [] });
+    const card = makeCard({ status: "ready", stalledIn: null });
+    render(<ScoutsPanel card={card} onChanged={() => {}} />);
+    expect(screen.queryByRole("button", { name: /Scouts:/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send a scout" }));
+    await waitFor(() => expect(posts).toEqual([{ action: "opinion", cardId: card.id }]));
+  });
+
+  it("shows nothing on a merged ticket", () => {
     serve({ why: null, scouts: [] });
-    const { container } = render(<ScoutsPanel card={makeCard({ status: "ready", stalledIn: null })} onChanged={() => {}} />);
+    const { container } = render(<ScoutsPanel card={makeCard({ status: "merged", stalledIn: null })} onChanged={() => {}} />);
     expect(container.innerHTML).toBe("");
   });
 

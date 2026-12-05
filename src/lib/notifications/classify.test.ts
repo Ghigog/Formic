@@ -21,7 +21,7 @@ describe("classifyEvent", () => {
   });
 
   it("names the PM when it escalates a question", () => {
-    const reason = questionReason("The PM", [{ question: "Keep the swipe?", why: "" }]);
+    const reason = questionReason("The PM", [{ question: "Keep the swipe?", why: "", proposal: "", because: "" }]);
     const n = classifyEvent(
       { type: "card.status", cardId: "t", kind: "ticket", status: "blocked", stalledIn: "in_review", stage: 4, blockedReason: reason },
       { cardKey: "T-5", cardTitle: "Swipe", boardName: "Formic" },
@@ -30,7 +30,7 @@ describe("classifyEvent", () => {
   });
 
   it("tells the person an agent has a question, on an Epic too, with the question itself", () => {
-    const reason = questionReason("The Product Agent", [{ question: "Silver bell first?", why: "" }]);
+    const reason = questionReason("The Product Agent", [{ question: "Silver bell first?", why: "", proposal: "", because: "" }]);
     const n = classifyEvent(status("blocked", "epic", reason), { ...ctx, cardKey: "EPIC-3" });
     expect(n).toMatchObject({ kind: "needsAttention", title: "The Product Agent has a question about EPIC-3 on Formic", body: "Silver bell first?" });
   });

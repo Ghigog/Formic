@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AgentSelect } from "./agent-select";
@@ -179,5 +179,62 @@ describe("AgentSelect trigger in the tablet band", () => {
     const model = trigger.querySelector("span.font-mono") as HTMLElement;
     expect(model).toHaveClass("min-w-0", "truncate");
     expect(model).not.toHaveClass("shrink-0");
+  });
+});
+
+describe("AgentSelect's scout ant", () => {
+  const opus = preset({ id: "opus", name: "Opus reviewer", column: "in_review" });
+  const gpt = preset({ id: "gpt", name: "GPT reviewer", column: "in_review", provider: "openai", model: "gpt-5" });
+
+  function serve(autoScout: boolean) {
+    const sent: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/colony") return Response.json({ autoScout });
+      const body = JSON.parse(String(init?.body));
+      sent.push({ url, body });
+      return Response.json({ scouts: body.presetId ? { in_review: body.presetId } : {} });
+    });
+    return sent;
+  }
+
+  async function open(initial: Record<string, string> | null) {
+    const { ScoutAgentsProvider } = await import("./scout-agents");
+    render(
+      <ScoutAgentsProvider initial={initial}>
+        <AgentSelect slot="in_review" presets={[opus, gpt]} selected={opus} onAssign={vi.fn()} onEdit={vi.fn()} />
+      </ScoutAgentsProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: /Agent for In Review/ }));
+  }
+
+  // The colony's settings are shared across a page: each test fetches its own.
+  beforeEach(async () => {
+    (await import("@/components/colony/colony-settings")).resetColonySettings();
+  });
+
+  it("turns gold while auto-scouting is on", async () => {
+    serve(true);
+    await open({ in_review: "gpt" });
+    await vi.waitFor(
+      () => expect(screen.getByRole("button", { name: "Scouts run on GPT reviewer" }).querySelector("svg[data-gold]")).not.toBeNull(),
+      { timeout: 5000 },
+    );
+  });
+
+  it("sits on the column's own agent until another is marked, and moves when one is", async () => {
+    const sent = serve(false);
+    await open({});
+    expect(screen.getByRole("button", { name: "Scouts run on Opus reviewer" })).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Send scouts with GPT reviewer" }));
+    expect(sent).toEqual([{ url: "/api/agents/scouts/in_review", body: { presetId: "gpt" } }]);
+    expect(await screen.findByRole("button", { name: "Scouts run on GPT reviewer" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Send scouts with Opus reviewer" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows no ant to someone who cannot set scouts", async () => {
+    serve(false);
+    await open(null);
+    expect(screen.queryByRole("button", { name: /Scouts run on|Send scouts with/ })).toBeNull();
   });
 });

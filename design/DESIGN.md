@@ -378,7 +378,7 @@ ant jumps rather than walks.
 
 **Settings.** Page at `/settings`, a single column of cards (`bg-card`, 1px border, 12px radius,
 16px padding), each with an 11px upper-case label title: GitHub, Auto-merge, Auto-escalation,
-Sharing, Runner, Scout agent, Sound, Guided tours, run-time budget, Colony, Sentinels,
+Sharing, Runner, Sound, Guided tours, run-time budget, Colony, Sentinels,
 Effort, Renewal day, Notifications, Desktop app, Access tokens, MCP setup, and a Danger zone last.
 Controls are real inputs with labels (checkbox `role="switch"`, steppers with "Fewer / More" aria
 labels). Each section saves on change and shows its own error inline (see States). Deep links such
