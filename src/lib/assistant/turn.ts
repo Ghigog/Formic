@@ -43,7 +43,7 @@ import type { AgentRole } from "@/lib/domain/entities";
 import { DESIGN_RULE, ENGINEERING_PRACTICES, SCOUT_EXPLORE_RULE, TICKET_TEMPLATE } from "@/lib/agents/prompts";
 import { askedIn, isQuestion, PM_ANSWER_PREFIX } from "@/lib/domain/question";
 import type { BoardCard } from "@/lib/domain/entities";
-import { kindOf, noticeEvent, queuedBatch, threadOrder } from "@/lib/domain/chat";
+import { kindOf, noticeEvent, queuedBatch, threadOrder, wordsInTurn } from "@/lib/domain/chat";
 import { attemptOfJob } from "@/lib/runner/workflow";
 import { finishSessionTurn, startSessionTurn, stopSessionTurn, type TurnOutcome } from "./session";
 
@@ -586,7 +586,9 @@ export async function runTool(
       // a card that repeats an optional follow-up is still theirs to approve.
       const asked = askedForText(checked.action);
       if (asked && !(await optionalFollowUpIn(turn.projectId, asked))) {
-        return { content: `Done: ${await applyAction(turn.projectId, checked.action)}`, isError: false };
+        const { messages } = await repository().assistantMessages(turn.projectId, { limit: QUEUE_LOOKBACK });
+        const added = await applyAction(turn.projectId, checked.action, undefined, wordsInTurn(messages));
+        return { content: `Done: ${added}`, isError: false };
       }
       proposals.push({ summary, action: checked.action, state: "proposed" });
       return {

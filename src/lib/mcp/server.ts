@@ -30,6 +30,7 @@ import {
   cardStatus,
   closeCard,
   gateOptional,
+  theirWordsUnder,
   mergePullRequest,
   openPullRequest,
   proposeCard,
@@ -152,7 +153,9 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
     },
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
-      return reply(gated || (await createBacklogCard(caller, input)));
+      if (gated) return reply(gated);
+      const rawRequest = scope ? await theirWordsUnder(input.board, input.rawRequest) : input.rawRequest;
+      return reply(await createBacklogCard(caller, { ...input, rawRequest }));
     }),
   );
   server.registerTool(
@@ -163,7 +166,9 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
     },
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
-      return reply(gated || (await createTodoCard(caller, input)));
+      if (gated) return reply(gated);
+      const rawRequest = scope ? await theirWordsUnder(input.board, input.rawRequest) : input.rawRequest;
+      return reply(await createTodoCard(caller, { ...input, rawRequest }));
     }),
   );
   server.registerTool(
@@ -194,7 +199,8 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
       if (gated) return reply(gated);
       // An Epic lands in To Do ready to run: a start, which a wake-up makes once.
       if (scope && !(await mayStartWork({ user, scope }, input.board, ""))) return reply({ ok: false, error: ONE_START });
-      return reply(await createEpic(caller, input));
+      const rawRequest = scope ? await theirWordsUnder(input.board, input.rawRequest) : input.rawRequest;
+      return reply(await createEpic(caller, { ...input, rawRequest }));
     }),
   );
   server.registerTool(

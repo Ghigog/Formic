@@ -52,7 +52,7 @@ Specs stay for what is settled and costly to get wrong.
       `src/lib/domain/chat.ts`, `startNext` in `src/lib/assistant/turn.ts`).
 - [x] Remove the New ticket / New PRD buttons; "New ticket?" placeholder; the
       PM's brief routes requests (ticket, conversation, plan).
-- [ ] The person's own words reach the spec: a card the PM files carries
+- [x] The person's own words reach the spec: a card the PM files carries
       their messages as its origin, not the PM's paraphrase.
 - [ ] Question schema: `proposal`, `because`, optional `objection`.
 - [ ] Spec change holds dependents until the PM rechecks; extends

@@ -121,3 +121,30 @@ export function queuedBatch(messages: readonly Queued[]): { answer: string; drop
   if (replies.length === 0) return null;
   return { answer: replies.at(-1)!, drop: replies.slice(0, -1) };
 }
+
+/**
+ * What the person wrote that the PM's current turn answers: their messages
+ * since its last finished reply, in order. Empty when no PM reply is pending.
+ */
+export function wordsInTurn(messages: readonly (Queued & { content: string })[]): string[] {
+  let at = messages.length - 1;
+  while (at >= 0 && !(kindOf(messages[at]!) === "pm" && messages[at]!.status === "pending")) at--;
+  const words: string[] = [];
+  for (let i = at - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    const kind = kindOf(m);
+    if (kind === "pm" && m.status === "done") break;
+    if (kind === "person" && m.content.trim()) words.unshift(m.content.trim());
+  }
+  return words;
+}
+
+/**
+ * A request the PM files, with the person's own words beneath it, so the
+ * agents and the reviewer hold the work to what was asked, not to a paraphrase.
+ */
+export function inTheirWords(request: string, words: readonly string[]): string {
+  const said = words.filter((w) => !request.includes(w));
+  if (!said.length) return request;
+  return `${request}\n\nIn the person's words:\n${said.map((w) => w.replace(/^/gm, "> ")).join("\n>\n")}`;
+}

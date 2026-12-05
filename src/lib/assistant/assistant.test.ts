@@ -202,7 +202,13 @@ describe("the assistant", () => {
     await answer(PROJECT, pending.id);
 
     expect((await reload(pending.id)).proposals).toHaveLength(0);
-    expect((await repository().boardCards(PROJECT)).length).toBe(before + 1 + TICKETS.length);
+    const cards = await repository().boardCards(PROJECT);
+    expect(cards.length).toBe(before + 1 + TICKETS.length);
+    // The spec keeps what the person said, not only the PM's summary of it.
+    const epic = cards.find((c) => c.kind === "epic" && c.title === "Export")!;
+    expect((await repository().epicDetail(epic.id))!.rawRequest).toBe(
+      "CSV export\n\nIn the person's words:\n> Turn the list into tickets",
+    );
   });
 
   it("proposes board changes it was not asked for without making them", async () => {

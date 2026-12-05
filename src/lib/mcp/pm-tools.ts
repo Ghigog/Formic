@@ -7,6 +7,7 @@ import { credentialsForProject } from "@/lib/auth/credentials";
 import { canSeeBoard } from "@/lib/board/sharing";
 import { repository } from "@/lib/db";
 import type { ProjectSummary, UserRecord } from "@/lib/db/repository";
+import { inTheirWords, wordsInTurn } from "@/lib/domain/chat";
 import { COLUMN_LABELS, type ColumnId } from "@/lib/domain/status";
 import { vcs } from "@/lib/vcs";
 import {
@@ -270,4 +271,10 @@ export async function gateOptional(caller: PmCaller, boardId: string, texts: str
       title: hit.followUp.title,
     }),
   );
+}
+
+/** What the person wrote that the PM's current turn answers, quoted under the request it files. */
+export async function theirWordsUnder(projectId: string, request: string): Promise<string> {
+  const { messages } = await repository().assistantMessages(projectId, { limit: 100 });
+  return inTheirWords(request, wordsInTurn(messages));
 }
