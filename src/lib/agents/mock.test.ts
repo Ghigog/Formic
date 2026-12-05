@@ -37,7 +37,7 @@ const PRD: Prd = {
   summary: "Sum",
   problem: "P",
   scope: [],
-  outOfScope: [],
+  decidedAgainst: [], outOfScope: [],
   technicalContext: [],
   userStories: [],
   successCriteria: [],

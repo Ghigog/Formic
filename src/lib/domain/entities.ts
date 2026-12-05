@@ -122,6 +122,8 @@ export const prdSchema = z.object({
   technicalContext: z.array(z.string().min(1)).default([]),
   userStories: z.array(z.string().min(1)).default([]),
   successCriteria: z.array(z.string().min(1)).min(1),
+  /** Ideas turned down, each with why, so a later agent does not bring one back. */
+  decidedAgainst: z.array(z.string().min(1)).default([]),
 });
 export type Prd = z.infer<typeof prdSchema>;
 

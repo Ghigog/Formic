@@ -22,7 +22,7 @@ const PRD = {
   summary: "Let people export their board",
   problem: "Boards cannot leave Formic.",
   scope: ["A CSV export"],
-  outOfScope: ["PDF"],
+  decidedAgainst: [], outOfScope: ["PDF"],
   technicalContext: [],
   userStories: [],
   successCriteria: ["The export opens in a spreadsheet"],

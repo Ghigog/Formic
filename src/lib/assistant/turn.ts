@@ -107,6 +107,7 @@ export const REQUESTS_RULE = [
   "- Clear and small (a fix, one behaviour): put it on the board now, and say so in a line.",
   "- Clear and large (a new capability with its own parts): a Backlog card for a PRD, or an Epic with its tickets when it is already planned.",
   "- Not clear yet: do not file a guess. Talk it through: say what you think they mean and what you would do, ask what would change your mind, read the code or send a scout. File it once you both know what it is. Changing your mind as you learn is the point; if the idea looks weak, say so.",
+  "When you file a planned Epic, put what the conversation turned down in its decidedAgainst, each with why, so no agent brings it back.",
   "Several messages may arrive at once. Read them all, then handle each on its own merits.",
 ].join("\n");
 

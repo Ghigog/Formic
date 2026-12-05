@@ -108,6 +108,7 @@ async function epicBody(epicId: string): Promise<string> {
       "## Scope",
       list(p.scope),
       ...(p.outOfScope.length ? ["## Out of scope", list(p.outOfScope)] : []),
+      ...(p.decidedAgainst.length ? ["## Decided against, and why", list(p.decidedAgainst)] : []),
       "## Success criteria",
       list(p.successCriteria, true),
     );

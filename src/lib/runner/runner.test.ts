@@ -180,7 +180,7 @@ describe("a CLI agent planning an Epic", () => {
     summary: "Let people export their board",
     problem: "Boards cannot leave Formic.",
     scope: ["A CSV export"],
-    outOfScope: [],
+    decidedAgainst: [], outOfScope: [],
     technicalContext: [],
     userStories: [],
     successCriteria: ["The export opens in a spreadsheet"],

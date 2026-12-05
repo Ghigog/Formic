@@ -89,6 +89,10 @@ export const assistantActionSchema = z.discriminatedUnion("type", [
     title: z.string().trim().min(1).max(80),
     summary: z.string().trim().min(1).describe("What this Epic delivers, in a sentence or two."),
     tickets: z.array(ticketSpecSchema).min(1).max(12),
+    decidedAgainst: z
+      .array(z.string().trim().min(1))
+      .optional()
+      .describe("Ideas the conversation turned down, each with why in one line, so no agent brings one back."),
   }),
   z.object({
     type: z.literal("add_tickets_to_epic"),
@@ -260,7 +264,7 @@ export async function applyAction(
     rawRequest: inTheirWords(action.summary, words),
     position: 0,
   });
-  await placePlannedEpic(projectId, epic.id, { summary: action.summary, tickets });
+  await placePlannedEpic(projectId, epic.id, { summary: action.summary, tickets, decidedAgainst: action.decidedAgainst });
   await applyTickets(projectId, epic.id, tickets);
   return `Added ${epic.key} to To Do with ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}.`;
 }
@@ -274,10 +278,14 @@ export async function applyAction(
 export async function placePlannedEpic(
   projectId: string,
   epicId: string,
-  plan: { summary: string; tickets: ReadonlyArray<{ key: string; title: string; description: string; acceptanceCriteria: string[] }> },
+  plan: {
+    summary: string;
+    tickets: ReadonlyArray<{ key: string; title: string; description: string; acceptanceCriteria: string[] }>;
+    decidedAgainst?: readonly string[];
+  },
 ): Promise<void> {
   const repo = repository();
-  await repo.setEpicPrd(epicId, prdFromTickets(plan.summary, plan.tickets), false);
+  await repo.setEpicPrd(epicId, prdFromTickets(plan.summary, plan.tickets, plan.decidedAgainst), false);
   const positions = await repo.columnPositions(projectId, "todo");
   await repo.move({
     cardId: epicId,

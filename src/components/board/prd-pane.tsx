@@ -151,6 +151,12 @@ export function PrdPane({
         </Section>
       )}
 
+      {prd.decidedAgainst.length > 0 && (
+        <Section title="Decided against, and why">
+          <List items={prd.decidedAgainst} />
+        </Section>
+      )}
+
       {prd.technicalContext.length > 0 && (
         <Section title="Technical context">
           <List items={prd.technicalContext} />

@@ -18,7 +18,7 @@ const PRD: Prd = {
   summary: "Deliver board export end to end.",
   problem: "People track work in spreadsheets.",
   scope: ["Stream the CSV"],
-  outOfScope: [],
+  decidedAgainst: [], outOfScope: [],
   technicalContext: [],
   userStories: ["As a board owner, I'd like to export my board."],
   successCriteria: ["The feature works end to end"],

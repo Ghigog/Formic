@@ -1,6 +1,7 @@
 import "server-only";
 
 import { changesSpec, specChanged } from "@/lib/pm/recheck";
+import { inTheirWords } from "@/lib/domain/chat";
 import { repository } from "@/lib/db";
 import type { ProjectSummary, UserRecord } from "@/lib/db/repository";
 import { ownerScope } from "@/lib/auth/user";
@@ -171,7 +172,18 @@ export interface EpicTicketInput {
 }
 
 /** An Epic with its tickets, already broken down: no agent plans it. */
-export function createEpic(caller: Caller, input: { board: string; title: string; rawRequest: string; tickets: EpicTicketInput[] }) {
+export function createEpic(
+  caller: Caller,
+  input: {
+    board: string;
+    title: string;
+    rawRequest: string;
+    tickets: EpicTicketInput[];
+    decidedAgainst?: string[];
+    /** The person's own words, quoted under the request. */
+    words?: readonly string[];
+  },
+) {
   return writeOn(caller, input.board, async (project) => {
     const handles = new Set(input.tickets.map((t) => t.key));
     if (handles.size !== input.tickets.length) return { ok: false as const, error: "Two tickets share a key." };
@@ -186,7 +198,7 @@ export function createEpic(caller: Caller, input: { board: string; title: string
     const epic = await repo.createEpic({
       projectId: project.id,
       title: input.title,
-      rawRequest: input.rawRequest,
+      rawRequest: inTheirWords(input.rawRequest, input.words ?? []),
       position: positionForIndex(backlog, backlog.length),
     });
     await startedBy(epic.id);
@@ -210,6 +222,7 @@ export function createEpic(caller: Caller, input: { board: string; title: string
     await placePlannedEpic(project.id, epic.id, {
       summary: input.rawRequest,
       tickets: input.tickets.map((t) => ({ ...t, key: keyFor.get(t.key)! })),
+      decidedAgainst: input.decidedAgainst,
     });
     return { ok: true as const, value: { id: epic.id, key: epic.key, tickets: made.map((c) => ({ id: c.id, key: c.key })) } };
   });

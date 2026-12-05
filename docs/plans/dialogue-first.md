@@ -61,4 +61,4 @@ Specs stay for what is settled and costly to get wrong.
       (`src/lib/board/recheck.ts`, `src/lib/pm/recheck.ts`).
 - [x] Scout ant in each column's agent menu; scouts in every column; gold
       with auto-scouting; Settings section removed.
-- [ ] "Decided against, and why" in PRDs and Epic plans.
+- [x] "Decided against, and why" in PRDs and Epic plans.

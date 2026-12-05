@@ -114,7 +114,7 @@ const PRD = {
   summary: "s",
   problem: "p",
   scope: ["x"],
-  outOfScope: [],
+  decidedAgainst: [], outOfScope: [],
   technicalContext: [],
   userStories: [],
   successCriteria: ["y"],

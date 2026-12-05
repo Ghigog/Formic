@@ -112,6 +112,7 @@ export class MockProductAgent implements ProductAgent {
         "UI surface wired to the endpoints",
         "Unit coverage for the non-trivial logic",
       ],
+      decidedAgainst: [],
       outOfScope: [
         "Analytics instrumentation",
         "Migration of existing records",

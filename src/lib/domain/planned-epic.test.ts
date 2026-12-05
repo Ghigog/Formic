@@ -17,6 +17,7 @@ describe("prdFromTickets", () => {
       technicalContext: [],
       userStories: ["As a dev, I'd like numbers.", "Run once"],
       successCriteria: ["a", "b"],
+      decidedAgainst: [],
     });
     expect(prdSchema.safeParse(prd).success).toBe(true);
   });
@@ -25,5 +26,17 @@ describe("prdFromTickets", () => {
     const prd = prdFromTickets("S", [{ key: "E-T1", title: "Measure", description: "d", acceptanceCriteria: [] }]);
     expect(prd.successCriteria).toEqual(["E-T1 is done: Measure"]);
     expect(prdSchema.safeParse(prd).success).toBe(true);
+  });
+
+  it("keeps what the conversation turned down, and why", () => {
+    const prd = prdFromTickets("S", [{ key: "E-T1", title: "Measure", description: "d", acceptanceCriteria: ["a"] }], [
+      "A nightly job: results would come a day late",
+    ]);
+    expect(prd.decidedAgainst).toEqual(["A nightly job: results would come a day late"]);
+  });
+
+  it("reads a PRD written before the section existed", () => {
+    const old = { summary: "s", problem: "p", scope: ["x"], successCriteria: ["y"] };
+    expect(prdSchema.parse(old).decidedAgainst).toEqual([]);
   });
 });

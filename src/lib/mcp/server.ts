@@ -1,5 +1,6 @@
 import "server-only";
 
+import { inTheirWords } from "@/lib/domain/chat";
 import { workedOn } from "@/lib/agents/limit-lift";
 import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -30,7 +31,7 @@ import {
   cardStatus,
   closeCard,
   gateOptional,
-  theirWordsUnder,
+  wordsInPmTurn,
   mergePullRequest,
   openPullRequest,
   proposeCard,
@@ -154,7 +155,7 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
       if (gated) return reply(gated);
-      const rawRequest = scope ? await theirWordsUnder(input.board, input.rawRequest) : input.rawRequest;
+      const rawRequest = scope ? inTheirWords(input.rawRequest, await wordsInPmTurn(input.board)) : input.rawRequest;
       return reply(await createBacklogCard(caller, { ...input, rawRequest }));
     }),
   );
@@ -167,7 +168,7 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
     onBoard(async (input) => {
       const gated = scope && (await gateOptional({ user, scope }, input.board, [input.rawRequest]));
       if (gated) return reply(gated);
-      const rawRequest = scope ? await theirWordsUnder(input.board, input.rawRequest) : input.rawRequest;
+      const rawRequest = scope ? inTheirWords(input.rawRequest, await wordsInPmTurn(input.board)) : input.rawRequest;
       return reply(await createTodoCard(caller, { ...input, rawRequest }));
     }),
   );
@@ -192,6 +193,10 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
             }),
           )
           .min(1),
+        decidedAgainst: z
+          .array(z.string().trim().min(1))
+          .optional()
+          .describe("Ideas the conversation turned down, each with why in one line, so no agent brings one back."),
       },
     },
     onBoard(async (input) => {
@@ -199,8 +204,7 @@ export function mcpServerFor(user: UserRecord, readOnly: boolean, scope: TokenSc
       if (gated) return reply(gated);
       // An Epic lands in To Do ready to run: a start, which a wake-up makes once.
       if (scope && !(await mayStartWork({ user, scope }, input.board, ""))) return reply({ ok: false, error: ONE_START });
-      const rawRequest = scope ? await theirWordsUnder(input.board, input.rawRequest) : input.rawRequest;
-      return reply(await createEpic(caller, { ...input, rawRequest }));
+      return reply(await createEpic(caller, { ...input, ...(scope && { words: await wordsInPmTurn(input.board) }) }));
     }),
   );
   server.registerTool(
