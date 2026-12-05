@@ -25,7 +25,7 @@ import { extractJson } from "@/lib/llm/openai-compat";
 import { attachmentsPrompt, startCliAsk } from "@/lib/runner/runner";
 import { vcs, type VcsClient } from "@/lib/vcs";
 import { applyAction, ASSISTANT_BRANCH_PREFIX, assistantActionSchema, checkAction, type AssistantAction } from "./actions";
-import { optionalFollowUpIn } from "@/lib/mcp/pm-tools";
+import { optionalFollowUpIn } from "./optional-follow-up";
 import { boardSnapshot, cardReport, resolveMentions } from "./context";
 import { outOfRoundsMessage, readWindow } from "./reads";
 import {

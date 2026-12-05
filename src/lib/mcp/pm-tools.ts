@@ -1,6 +1,5 @@
 import "server-only";
 
-import type { FollowUp } from "@/lib/agents/follow-ups";
 import type { TokenScope } from "@/lib/access-tokens";
 import { withActor } from "@/lib/auth/actor";
 import { credentialsForProject } from "@/lib/auth/credentials";
@@ -21,6 +20,7 @@ import {
   type AssistantAction,
 } from "@/lib/assistant/actions";
 import { cardReport } from "@/lib/assistant/context";
+import { optionalFollowUpIn } from "@/lib/assistant/optional-follow-up";
 import { postPmMessage } from "@/lib/assistant/pm-messages";
 import type { ToolResult } from "./tools";
 
@@ -224,36 +224,6 @@ export function addFollowUp(caller: PmCaller, input: { board: string; ticket: st
     const key = await keyOf(project.id, input.ticket);
     return propose(project.id, `Add ${key}'s follow-up "${input.title}"?`, { type: "add_follow_up", ticket: key, title: input.title });
   });
-}
-
-/* Follow-ups nobody asked for, however a create call words them. */
-
-const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
-/**
- * A nice-to-have follow-up an agent left on one of the board's tickets that
- * a new card's text repeats, if any. Creating that card is creating the
- * follow-up, so it goes to the person like add_follow_up does.
- */
-export async function optionalFollowUpIn(
-  projectId: string,
-  texts: string[],
-): Promise<{ ticket: string; followUp: FollowUp } | null> {
-  const repo = repository();
-  const said = texts.map(squash).filter(Boolean);
-  if (!said.length) return null;
-  const tickets = (await repo.boardCards(projectId)).filter((c) => c.kind === "ticket" && !c.archived);
-  for (const card of tickets) {
-    const detail = await repo.ticketDetail(card.id);
-    for (const f of detail?.followUps ?? []) {
-      const open = !f.outcome || f.outcome.kind === "pending" || f.outcome.kind === "proposed";
-      const title = squash(f.title);
-      if (f.need === "nice" && open && title && said.some((s) => s === title || s.includes(title))) {
-        return { ticket: card.key, followUp: f };
-      }
-    }
-  }
-  return null;
 }
 
 /**
