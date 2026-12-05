@@ -46,7 +46,6 @@ import { placeDrop } from "./placement";
 import { QUEEN_CARRY_EVENT, type QueenCarryDetail } from "@/components/colony/queen-carry";
 import { TOUR_COLUMN_EVENT, type TourColumnDetail } from "@/components/onboarding/tours";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
-import type { CaptureColumn } from "./new-item-dialog";
 import type { ColumnAgentControls } from "./agent-select";
 import { PlaytestButton } from "@/components/playtest/playtest-button";
 import { useScrollEdges } from "./scroll-edges";
@@ -79,8 +78,6 @@ export interface BoardProps {
   repoFullName: string;
   onOpenCard: (card: BoardCard) => void;
   onShowcase?: (epic: BoardCard) => void;
-  /** Opens the capture dialog: a column's "New request" button, and the mobile CTA. */
-  onNewItem: (column: CaptureColumn) => void;
   /**
    * The single trigger. Returns the server's verdict; a rejection rolls the
    * card back to where it came from.
@@ -117,7 +114,6 @@ export function Board({
   repoFullName,
   onOpenCard,
   onShowcase,
-  onNewItem,
   onTransition,
   onArchived,
   onArchivedWanted,
@@ -526,13 +522,12 @@ export function Board({
     live,
     accepts,
     toggleCollapse,
-    onNewItem,
     onOpenCard,
     onShowcase,
     agents,
   });
   useEffect(() => {
-    latest.current = { live, accepts, toggleCollapse, onNewItem, onOpenCard, onShowcase, agents };
+    latest.current = { live, accepts, toggleCollapse, onOpenCard, onShowcase, agents };
   });
   const handlers = useMemo(() => {
     const out = {} as Record<
@@ -541,7 +536,6 @@ export function Board({
         onViewChange: (view: ColumnView) => void;
         accepts: (cardId: string) => boolean;
         onToggleCollapse: (epicId: string) => void;
-        onNewItem: () => void;
         onUnfold: () => void;
         onAssign: (presetId: string | null) => Promise<void> | undefined;
         onEdit: (preset: AgentPreset | null) => void;
@@ -565,7 +559,6 @@ export function Board({
           );
         },
         onToggleCollapse: (epicId) => latest.current.toggleCollapse(col, epicId),
-        onNewItem: () => latest.current.onNewItem(col as CaptureColumn),
         onUnfold: () => setUnfolded((prev) => new Set(prev).add(col)),
         onAssign: (presetId) => latest.current.agents?.onAssign(col, presetId),
         onEdit: (preset) => latest.current.agents?.onEdit(col, preset),
@@ -593,18 +586,6 @@ export function Board({
     }
     return out;
   }, [presets, agentColumns, handlers]);
-  const composers = useMemo(
-    () => ({
-      backlog: <NewRequestButton onClick={handlers.backlog.onNewItem} />,
-      todo: (
-        <>
-          <NewRequestButton onClick={handlers.todo.onNewItem} />
-          {setupCard}
-        </>
-      ),
-    }),
-    [handlers, setupCard],
-  );
 
   // Done's slot, where the others have their agent. It reads its own state from PlaytestProvider.
   const playtestAction = useMemo(() => <PlaytestButton />, []);
@@ -634,7 +615,7 @@ export function Board({
       onToggleCollapse={handlers[col].onToggleCollapse}
       agent={columnAgents[col]}
       action={col === "done" ? playtestAction : undefined}
-      composer={col === "backlog" ? composers.backlog : col === "todo" ? composers.todo : undefined}
+      composer={col === "todo" ? setupCard : undefined}
       onOpen={openCard}
       onShowcase={hasShowcase ? showcase : undefined}
       pending={pending}
@@ -936,21 +917,5 @@ export function Board({
       </DragDropContext>
       </CardEnvContext.Provider>
     </>
-  );
-}
-
-/** The head of the Backlog: where a new request starts. */
-function NewRequestButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="bg-card border-line-dashed text-muted hover:border-terracotta hover:text-ink flex h-10 shrink-0 items-center gap-2 rounded-lg border border-dashed px-3 text-[12px] font-medium transition-colors active:scale-[0.98]"
-    >
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-        <path d="M6 2.5v7M2.5 6h7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-      New request
-    </button>
   );
 }

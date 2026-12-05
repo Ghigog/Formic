@@ -181,7 +181,7 @@ describe("the assistant", () => {
     });
   });
 
-  it("proposes board changes without making them", async () => {
+  it("adds the tickets the person asked for at once", async () => {
     await useAgent("groq");
     const before = (await repository().boardCards(PROJECT)).length;
     fakeProvider([
@@ -195,15 +195,39 @@ describe("the assistant", () => {
           }),
         ],
       },
-      { role: "assistant", content: "I proposed an Epic with two tickets." },
+      { role: "assistant", content: "I added an Epic with two tickets." },
     ]);
     const pending = await ask("Turn the list into tickets");
 
     await answer(PROJECT, pending.id);
 
+    expect((await reload(pending.id)).proposals).toHaveLength(0);
+    expect((await repository().boardCards(PROJECT)).length).toBe(before + 1 + TICKETS.length);
+  });
+
+  it("proposes board changes it was not asked for without making them", async () => {
+    await useAgent("groq");
+    const before = (await repository().boardCards(PROJECT)).length;
+    fakeProvider([
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          call("c1", "propose", {
+            summary: "Close it",
+            action: { type: "close_card", key: "EPIC-1", reason: "Nobody needs it." },
+          }),
+        ],
+      },
+      { role: "assistant", content: "I proposed closing it." },
+    ]);
+    const pending = await ask("What is stale?");
+
+    await answer(PROJECT, pending.id);
+
     const done = await reload(pending.id);
     expect(done.proposals).toHaveLength(1);
-    expect(done.proposals[0]).toMatchObject({ summary: "Add the export tickets", state: "proposed" });
+    expect(done.proposals[0]).toMatchObject({ summary: "Close it", state: "proposed" });
     expect(await repository().boardCards(PROJECT)).toHaveLength(before);
   });
 

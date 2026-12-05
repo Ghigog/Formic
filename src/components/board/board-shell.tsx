@@ -6,7 +6,6 @@ import type { ComponentProps } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Board } from "./board";
 import { ArchiveView } from "./archive-view";
-import { NewItemDialog, type CaptureColumn } from "./new-item-dialog";
 import { EpicDrawer } from "./epic-drawer";
 import { TicketDrawer, type SubscribeToEvents } from "./ticket-drawer";
 import type { FormicEvent } from "@/lib/domain/events";
@@ -47,7 +46,7 @@ import { ColonyPopover, NestButton } from "@/components/colony/nest";
 import type { RerouteNotice } from "@/components/colony/overlays";
 
 /**
- * Client shell: owns the live board state, the capture dialog and the ambient
+ * Client shell: owns the live board state and the ambient
  * bar. Everything it renders is driven by the server plus the event stream.
  *
  * The shell is a fixed-height flex column — header, board, ambient drawer —
@@ -124,7 +123,7 @@ export function BoardShell({
   }, []);
   const [rerouteToast, setRerouteToast] = useState<RerouteNotice | null>(null);
   const rerouteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { cards: boardCards, extras, stats, prdStreams, connection, transition, createEpic, createTicket, refetch } =
+  const { cards: boardCards, extras, stats, prdStreams, connection, transition, refetch } =
     useBoard(initialCards, initialStats, (event, seq) => {
       if (event.type === "agent.limited") agentState.markLimited(event.presetId, event.until, event.note);
       if (event.type === "card.rerouted") {
@@ -184,7 +183,6 @@ export function BoardShell({
     return [...cards, ...sessionArchived, ...archive.filter((c) => !have.has(c.id))];
   }, [archiveWanted, cards, boardCards, archivedIds, archive]);
   const runner = useRunnerSetup(subscribe);
-  const [dialog, setDialog] = useState<{ column: CaptureColumn } | null>(null);
   const [openEpicId, setOpenEpicId] = useState<string | null>(null);
   // The open Epic's state on the board: when it changes, the drawer looks again.
   const openEpic = cards.find((c) => c.id === openEpicId);
@@ -330,7 +328,6 @@ export function BoardShell({
           card.kind === "epic" ? setOpenEpicId(card.id) : setOpenTicketId(card.id)
         }
         onShowcase={(epic) => setOpenEpicId(epic.id)}
-        onNewItem={(column) => setDialog({ column })}
         onTransition={transition}
         onArchived={(id) => {
           setArchivedIds((prev) => new Set(prev).add(id));
@@ -381,18 +378,6 @@ export function BoardShell({
           onDelete={agentState.remove}
         />
       )}
-
-      <NewItemDialog
-        open={dialog !== null}
-        column={dialog?.column ?? "backlog"}
-        boardId={boardId}
-        onClose={() => setDialog(null)}
-        onSubmit={(rawRequest, requestId) =>
-          dialog?.column === "todo"
-            ? createTicket(rawRequest, requestId)
-            : createEpic(rawRequest, requestId)
-        }
-      />
 
       <EpicDrawer
         epicId={openEpicId}

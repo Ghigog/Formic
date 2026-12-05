@@ -3,6 +3,7 @@ import {
   card,
   column,
   columnOf,
+  fileBacklogRequest,
   gotoBoard,
   idForKey,
   moveViaApi,
@@ -463,9 +464,7 @@ test("at 390px a PM draft stays with its board across a swipe, with no flash of 
 test("an Epic with a question reads as a plum Question", async ({ page }) => {
   const title = "Ask me about sharing boards";
 
-  await column(page, "Backlog").getByRole("button", { name: "New request" }).click();
-  await page.getByLabel("New feature request").fill(title);
-  await page.getByRole("button", { name: "Draft PRD" }).click();
+  await fileBacklogRequest(page, title);
 
   await column(page, "Backlog").getByText(title).click();
   const dialog = page.getByRole("dialog", { name: "Epic detail" });

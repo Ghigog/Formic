@@ -104,6 +104,12 @@ export async function gotoBoard(page: Page): Promise<void> {
   await expect(column(page, "Backlog")).toBeVisible();
 }
 
+/** Files a Backlog request as the PM would; there is no button for it on the board. */
+export async function fileBacklogRequest(page: Page, rawRequest: string): Promise<void> {
+  const res = await page.request.post("/api/epics", { data: { rawRequest } });
+  expect(res.status()).toBe(201);
+}
+
 /**
  * Drag a card into a column. Resolves once the board has re-rendered with the
  * card in its new home and the drop's own animation has settled, or throws

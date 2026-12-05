@@ -24,7 +24,8 @@ import type { AssistantMessage, AssistantProposal } from "@/lib/db/repository";
 import { extractJson } from "@/lib/llm/openai-compat";
 import { attachmentsPrompt, startCliAsk } from "@/lib/runner/runner";
 import { vcs, type VcsClient } from "@/lib/vcs";
-import { ASSISTANT_BRANCH_PREFIX, assistantActionSchema, checkAction } from "./actions";
+import { applyAction, ASSISTANT_BRANCH_PREFIX, assistantActionSchema, checkAction, type AssistantAction } from "./actions";
+import { optionalFollowUpIn } from "@/lib/mcp/pm-tools";
 import { boardSnapshot, cardReport, resolveMentions } from "./context";
 import { outOfRoundsMessage, readWindow } from "./reads";
 import {
@@ -97,6 +98,18 @@ export const PLAYTEST_RULE = [
 ].join("\n");
 
 /** What Formic itself is, for a board whose repository says nothing about it. Wording from docs/sentinels.md and docs/colony.md. */
+/**
+ * The chat is the one place the person asks for work (docs/plans/dialogue-first.md):
+ * the PM decides what each request becomes, and talks first when it is not yet clear.
+ */
+export const REQUESTS_RULE = [
+  "The person asks for all work here: there is no other way to add a card. Decide what each request becomes:",
+  "- Clear and small (a fix, one behaviour): put it on the board now, and say so in a line.",
+  "- Clear and large (a new capability with its own parts): a Backlog card for a PRD, or an Epic with its tickets when it is already planned.",
+  "- Not clear yet: do not file a guess. Talk it through: say what you think they mean and what you would do, ask what would change your mind, read the code or send a scout. File it once you both know what it is. Changing your mind as you learn is the point; if the idea looks weak, say so.",
+  "Several messages may arrive at once. Read them all, then handle each on its own merits.",
+].join("\n");
+
 export const FORMIC_PRODUCT = [
   "What Formic is, so you can explain what the board shows. This holds on every board, whatever its repository:",
   "- The board has five columns: Backlog, To Do, In Progress, In Review and Done. Four agents each do one column's work: the Product Agent turns a request in Backlog into a PRD and an Epic, the Architect Agent drafts the tickets, the Coder Agent builds a ticket in In Progress, and the Reviewer Agent checks its pull request in In Review.",
@@ -199,7 +212,7 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: "propose",
     description:
-      "Propose a change to the board. The person sees it with Approve and Dismiss buttons; it only happens if they approve.",
+      "Change the board. Adding cards the person asked for happens at once; anything else (and a nice-to-have follow-up) is shown with Approve and Dismiss buttons and only happens if they approve.",
     schema: {
       type: "object",
       properties: {
@@ -274,7 +287,9 @@ export async function systemPrompt(projectId: string, brief: string | null): Pro
     "",
     "A card that stops is brought to you first: explain what happened (what the agents tried, what is failing and why) before you ask anything of the person.",
     "",
-    "You can do the work, not only describe it. Each of these is a proposal: it happens only if the person approves it.",
+    REQUESTS_RULE,
+    "",
+    "You can do the work, not only describe it. Adding what the person asked for (create_todo_item, create_backlog_item, create_epic_with_tickets, add_tickets_to_epic) happens at once: say what you added. Everything else is a proposal: it happens only if the person approves it. A nice-to-have they did not ask for is always a proposal: never add it yourself.",
     "- open_pull_request, for a change to the code you made yourself, on your own branch. It goes through CI and review like any other pull request. Make the change yourself, without a ticket, when you can finish and check it in this conversation: a bug fix, a follow-up, a small feature.",
     "- rerun_ci, only for a failure that is not the code's (a network error in an install, a lost runner). A re-run tests the same commit, so a failure in the code fails again; Formic brings main into the branch instead.",
     "- update_branch, to bring main into a ticket's branch. Use it for a blocked card whose fix has since merged to main: the head moves, CI runs on it, and the card goes back to In Review. A conflict goes to the Reviewer Agent.",
@@ -332,6 +347,8 @@ export async function sessionSystemPrompt(projectId: string, brief: string | nul
     "Your tools:",
     `- Claude Code's own: read, search, edit and run commands in a checkout of the repository. Read the code before you say anything about it.`,
     `- Formic's, on the MCP server "formic". This board's id is ${projectId}: pass it as board to every one. list_cards and get_card show the board live; card_status shows a card's column, runs, pull request, checks and failed log. Use them before you answer about a card, rather than guessing.`,
+    "",
+    REQUESTS_RULE,
     "",
     "Act, then say what you did. Create tickets and Epics, move cards, re-run checks, answer a card's question, add dependencies, change code and open pull requests without asking first.",
     "Adding a request: one fix or one behaviour that belongs to no Epic on the board goes in with create_todo_card; it lands in To Do as a ticket. create_backlog_card is only for a new capability that needs a PRD and several tickets, and create_epic for one already broken down. Name a card to the person only by the key and column a tool returned or list_cards shows. Never infer a key from its kind, and never explain how the board numbers its cards.",
@@ -489,6 +506,14 @@ export interface TurnContext {
   wrote: Set<string>;
 }
 
+/** The words of a card the PM adds, for an action that adds one; null for any other. */
+function askedForText(action: AssistantAction): string[] | null {
+  if (action.type === "create_todo_item" || action.type === "create_backlog_item") return [action.request];
+  if (action.type === "create_epic_with_tickets") return [action.title, ...action.tickets.map((t) => t.title)];
+  if (action.type === "add_tickets_to_epic") return action.tickets.map((t) => t.title);
+  return null;
+}
+
 export async function runTool(
   call: ToolCall,
   turn: TurnContext,
@@ -557,6 +582,12 @@ export async function runTool(
       const { summary, action } = proposeInput.parse(call.input);
       const checked = checkAction(action);
       if (!checked.ok) return { content: `Not proposed: ${checked.problem}`, isError: true };
+      // Adding what the person asked for happens at once, as for a Claude Code PM;
+      // a card that repeats an optional follow-up is still theirs to approve.
+      const asked = askedForText(checked.action);
+      if (asked && !(await optionalFollowUpIn(turn.projectId, asked))) {
+        return { content: `Done: ${await applyAction(turn.projectId, checked.action)}`, isError: false };
+      }
       proposals.push({ summary, action: checked.action, state: "proposed" });
       return {
         content: "Proposed. The person will approve or dismiss it. Do not say it has happened.",

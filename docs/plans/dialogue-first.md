@@ -50,13 +50,13 @@ Specs stay for what is settled and costly to get wrong.
 
 - [x] PM replies queued back to back are one turn (`queuedBatch` in
       `src/lib/domain/chat.ts`, `startNext` in `src/lib/assistant/turn.ts`).
-- [ ] Remove the New ticket / New PRD buttons; "New ticket?" placeholder; the
+- [x] Remove the New ticket / New PRD buttons; "New ticket?" placeholder; the
       PM's brief routes requests (ticket, conversation, plan).
 - [ ] The person's own words reach the spec: a card the PM files carries
       their messages as its origin, not the PM's paraphrase.
 - [ ] Question schema: `proposal`, `because`, optional `objection`.
 - [ ] Spec change holds dependents until the PM rechecks; extends
       `src/lib/board/busy-board.test.ts`.
-- [ ] Scout ant in each column's agent menu; scouts in every column; gold
+- [x] Scout ant in each column's agent menu; scouts in every column; gold
       with auto-scouting; Settings section removed.
 - [ ] "Decided against, and why" in PRDs and Epic plans.
