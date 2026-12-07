@@ -90,7 +90,7 @@ import type {
   BugSeverity,
 } from "@/lib/domain/entities";
 import { checkFollowUps } from "@/lib/agents/follow-ups";
-import { planStepSchema, severityFor } from "@/lib/domain/entities";
+import { planStepSchema, scoutAgentsOf, severityFor, type ScoutAgents, type ScoutSlot } from "@/lib/domain/entities";
 import { DEFAULT_ALLOWANCE_WINDOW_DAYS } from "@/lib/domain/limit-settings";
 import { z } from "zod";
 import { type ColumnId, type TicketStatus, columnOf } from "@/lib/domain/status";
@@ -2540,8 +2540,16 @@ export class PrismaRepository implements Repository {
     await prisma().project.update({ where: { id: projectId }, data: { assistantPresetId: presetId } });
   }
 
-  async setScoutAgent(projectId: string, presetId: string | null): Promise<void> {
-    await prisma().project.update({ where: { id: projectId }, data: { scoutPresetId: presetId } });
+  async scoutAgents(projectId: string): Promise<ScoutAgents> {
+    const row = await prisma().project.findUnique({ where: { id: projectId }, select: { scoutAgents: true } });
+    return scoutAgentsOf(row?.scoutAgents);
+  }
+
+  async setScoutAgent(projectId: string, slot: ScoutSlot, presetId: string | null): Promise<void> {
+    const next = await this.scoutAgents(projectId);
+    if (presetId) next[slot] = presetId;
+    else delete next[slot];
+    await prisma().project.update({ where: { id: projectId }, data: { scoutAgents: next } });
   }
 
   async setUnlockAllSentinels(projectId: string, unlockAllSentinels: boolean): Promise<void> {
@@ -2608,6 +2616,13 @@ export class PrismaRepository implements Repository {
       orderBy: { createdAt: "asc" },
     });
     return row ? toAssistantMessage(row) : null;
+  }
+
+  async dropQueuedReplies(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await prisma().assistantMessage.deleteMany({
+      where: { id: { in: ids }, role: "assistant", status: "pending", runnerJob: null },
+    });
   }
 
   async lastAssistantAnswer(projectId: string): Promise<AssistantMessage | null> {
@@ -2769,6 +2784,7 @@ export class PrismaRepository implements Repository {
     role: "user" | "assistant";
     content: string;
     status?: CardChatMessage["status"];
+    scout?: boolean;
   }): Promise<CardChatMessage> {
     const row = await prisma().cardChatMessage.create({
       data: { ...input, status: input.status ?? "done" },
@@ -3121,6 +3137,7 @@ function toCardChatMessage(row: {
   tokensIn: number;
   tokensOut: number;
   costCents: number;
+  scout: boolean;
   createdAt: Date;
 }): CardChatMessage {
   return {

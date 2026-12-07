@@ -337,7 +337,14 @@ export async function showMockup(
     ? questionReason(asker, questions)
     : isQuestion(waiting)
       ? waiting!
-      : questionReason(asker, [{ question: "Is this what you had in mind?", why: "The mockup is the picture of it." }]);
+      : questionReason(asker, [
+          {
+            question: "Is this what you had in mind?",
+            why: "The mockup is the picture of it.",
+            proposal: "Build it as the mockup shows.",
+            because: "It follows the PRD.",
+          },
+        ]);
   await stallEpic(projectId, epicId, markMockupShown(reason, attachment.id, mockup.fidelity), {
     blocked: true,
     ...where,

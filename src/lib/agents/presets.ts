@@ -581,8 +581,9 @@ export type AssistantAgent =
   | { kind: "api"; info: ProviderInfo; model: string | null; apiKey: string | null; brief: string | null }
   | { kind: "cli"; agent: CliAgent };
 
-export async function assistantAgentFor(projectId: string): Promise<AssistantAgent> {
-  const found = await slotPreset(projectId, "assistant");
+/** The PM's agent, or `chosen` in its place (the PM chat's scout agent). */
+export async function assistantAgentFor(projectId: string, chosen?: string): Promise<AssistantAgent> {
+  const found = await slotPreset(projectId, "assistant", chosen);
   if (!found) return { kind: "none" };
 
   const info = providerInfo(found.preset.provider);

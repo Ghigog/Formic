@@ -708,7 +708,7 @@ describe("a question the card is waiting on", () => {
   it("takes the person's next message as the answer, beside the question, and picks the work back up", async () => {
     const repo = repository();
     const epic = await repo.createEpic({ projectId: PROJECT, title: "Bells", rawRequest: "A bell", position: 1 });
-    const reason = questionReason("The Product Agent", [{ question: "Silver or gold first?", why: "It sets the unlock." }]);
+    const reason = questionReason("The Product Agent", [{ question: "Silver or gold first?", why: "It sets the unlock.", proposal: "", because: "" }]);
     await repo.stallEpic(epic.id, { status: "blocked", stalledIn: "backlog", stage: 2, reason });
 
     await send(PROJECT, "epic", epic.id, "Silver first.");
@@ -759,7 +759,7 @@ describe("a question the card is waiting on", () => {
       status: "blocked",
       stalledIn: "todo",
       stage: 3,
-      reason: questionReason("The Architect Agent", [{ question: "How many?", why: "" }]),
+      reason: questionReason("The Architect Agent", [{ question: "How many?", why: "", proposal: "", because: "" }]),
     });
     await send(PROJECT, "epic", epic.id, "Three.");
     const after = await repo.cardById(epic.id);
@@ -773,7 +773,7 @@ describe("a question the card is waiting on", () => {
     await repository().updateTicket(ticket.id, {
       status: "blocked",
       stalledIn: "in_progress",
-      blockedReason: questionReason("The Coder Agent", [{ question: "Which helper?", why: "" }]),
+      blockedReason: questionReason("The Coder Agent", [{ question: "Which helper?", why: "", proposal: "", because: "" }]),
     });
     await send(PROJECT, "ticket", ticket.id, "Whatever.");
     expect(redoInstructions.join("\n")).toContain(
@@ -787,7 +787,7 @@ describe("a question the card is waiting on", () => {
       await repository().stallEpic(epic.id, { status: "blocked", stalledIn: "backlog", stage: 2, reason });
       return epic;
     };
-    const OFFERED = questionReason("The Product Agent", [{ question: "Where does it go?", why: "", mockupOffer: true }]);
+    const OFFERED = questionReason("The Product Agent", [{ question: "Where does it go?", why: "", proposal: "", because: "", mockupOffer: true }]);
 
     it("tells the same agent to build the mockup if the person accepts, and to carry on if not", async () => {
       const epic = await stalled(OFFERED);
@@ -808,7 +808,7 @@ describe("a question the card is waiting on", () => {
     });
 
     it("adds nothing about a mockup when none was offered", async () => {
-      const epic = await stalled(questionReason("The Product Agent", [{ question: "Where?", why: "" }]));
+      const epic = await stalled(questionReason("The Product Agent", [{ question: "Where?", why: "", proposal: "", because: "" }]));
       redoInstructions.length = 0;
       await send(PROJECT, "epic", epic.id, "yes");
       expect(redoInstructions.join("\n")).not.toContain("mockup");
@@ -827,7 +827,7 @@ describe("a question the card is waiting on", () => {
   it("clears the Epic's stall once answered, even when the work cannot start", async () => {
     const repo = repository();
     const epic = await repo.createEpic({ projectId: PROJECT, title: "Bells", rawRequest: "A bell", position: 1 });
-    const reason = questionReason("The Architect Agent", [{ question: "How many?", why: "" }]);
+    const reason = questionReason("The Architect Agent", [{ question: "How many?", why: "", proposal: "", because: "" }]);
     await repo.stallEpic(epic.id, { status: "blocked", stalledIn: "todo", stage: 3, reason });
 
     await send(PROJECT, "epic", epic.id, "Three.");
@@ -840,7 +840,7 @@ describe("a question the card is waiting on", () => {
 
   it("keeps a ticket that waited in To Do there when answered, saving the answer for later", async () => {
     const ticket = await seedTicket();
-    const reason = questionReason("The Designer", [{ question: "How should it feel?", why: "" }]);
+    const reason = questionReason("The Designer", [{ question: "How should it feel?", why: "", proposal: "", because: "" }]);
     await repository().updateTicket(ticket.id, { status: "blocked", stalledIn: "todo", blockedReason: reason });
 
     await send(PROJECT, "ticket", ticket.id, "Warm, earthy, playful.");

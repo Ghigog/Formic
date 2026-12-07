@@ -117,16 +117,6 @@ const SHOTS: Shot[] = [
     },
   },
   {
-    name: "new-item",
-    open: async (page) => {
-      await gotoBoard(page);
-      await closeSetup(page);
-      await page.getByRole("button", { name: "New request" }).first().click();
-      await expect(page.getByRole("dialog")).toBeVisible();
-      await settleDialog(page);
-    },
-  },
-  {
     name: "agent-editor",
     open: async (page) => {
       await gotoBoard(page);

@@ -70,7 +70,7 @@ function renderBoard(onArchived = vi.fn(), cards = [card]) {
       projectName="Formic"
       repoFullName="formic-labs/formic-web"
       onOpenCard={vi.fn()}
-      onNewItem={vi.fn()}
+     
       onTransition={vi.fn()}
       onArchived={onArchived}
     />,

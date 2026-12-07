@@ -261,7 +261,7 @@ describe("scouts", () => {
       apiKeyCipher: null,
       apiKeyHint: null,
     });
-    await repo.setScoutAgent(PROJECT, preset.id);
+    await repo.setScoutAgent(PROJECT, "in_progress", preset.id);
 
     await sendScouts(PROJECT, t.id);
     expect((await repo.scoutsOf(t.id))[0]!.scoutPresetId).toBe(preset.id);

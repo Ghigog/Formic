@@ -25,7 +25,7 @@ import { MAX_PLAN_STEPS, checkPlan, currentStep, planFraction } from "./plan";
 import { checkRubricFixFlags } from "@/lib/sentinels/rubric-fix";
 import { checkFollowUps } from "./follow-ups";
 import { checkHandoff } from "./handoff";
-import { questionReason } from "@/lib/domain/question";
+import { agentQuestionSchema, questionReason } from "@/lib/domain/question";
 import { type ProviderId, type ProviderInfo, provider } from "@/lib/llm/providers";
 import { type ChatMessage, type ModelInfo, type ToolSpec, advertisedModel, chat } from "@/lib/llm/openai-compat";
 import { reasoningFor } from "@/lib/agents/reasoning";
@@ -272,7 +272,7 @@ const finishInput = z.object({
   follow_ups: z.array(z.unknown()).optional(),
   rubric_fixes: z.array(z.unknown()).optional(),
   blocked_reason: z.string().nullable().optional(),
-  question: z.string().nullable().optional(),
+  question: agentQuestionSchema.omit({ mockupOffer: true }).nullable().optional(),
 });
 
 const WORK_TOOLS: Anthropic.Beta.BetaTool[] = [
@@ -491,9 +491,26 @@ const BLOCKED = {
 };
 
 const QUESTION = {
-  type: ["string", "null"],
+  anyOf: [
+    { type: "null" },
+    {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The question, in plain words, one or two sentences." },
+        why: { type: "string", description: "Why the answer changes the work, in one short line." },
+        proposal: { type: "string", description: "What you would do: one answer the person can accept with a yes. Never ask without one." },
+        because: { type: "string", description: "Why you would do that, in one short line." },
+        objection: {
+          type: "string",
+          description: "Only when the ticket asks for something you think is a mistake: what is wrong with it, plainly. They decide.",
+        },
+      },
+      required: ["question", "why", "proposal", "because"],
+      additionalProperties: false,
+    },
+  ],
   description:
-    "A question for the person, when the work cannot go on well without their answer: a choice between behaviours, what matters more, whether a follow-up is wanted, or a real doubt that the work still does what was asked. The PM reads it first and answers at once when the answer is clear, so a real doubt is cheap to ask and a wrong guess is not. In plain words, one or two sentences, with why it matters. The ticket waits for the answer and you are started again with it. Null when you can decide well yourself.",
+    "A question for the person, when the work cannot go on well without their answer: a choice between behaviours, what matters more, whether a follow-up is wanted, or a real doubt that the work still does what was asked. The PM reads it first and answers at once when the answer is clear, so a real doubt is cheap to ask and a wrong guess is not. The ticket waits for the answer and you are started again with it. Null when you can decide well yourself.",
 };
 
 /** How each role ends its run. */
@@ -1014,9 +1031,9 @@ export async function runCodingLoop(
         if (parsed.success) {
           const blocked = parsed.data.blocked_reason?.trim();
           if (blocked) return fail(blocked, true);
-          const question = parsed.data.question?.trim();
-          if (question && role !== "explorer") {
-            return fail(questionReason(role === "reviewer" ? "The Reviewer Agent" : "The Coder Agent", [{ question, why: "" }]), true);
+          const question = parsed.data.question;
+          if (question?.question.trim() && role !== "explorer") {
+            return fail(questionReason(role === "reviewer" ? "The Reviewer Agent" : "The Coder Agent", [question]), true);
           }
           progress(role === "reviewer" ? "Review complete" : "Change complete", maxTurns);
           return {

@@ -8,6 +8,7 @@ import {
   dragCardTo,
   dragCardToBottom,
   dropzone,
+  fileBacklogRequest,
   gotoBoard,
   idForKey,
   keyboardMoveCard,
@@ -142,24 +143,6 @@ test("the ambient drawer opens a terminal", async ({ page }) => {
 });
 
 /*
- * Additive, and not undone: there is no delete. The store lives in the server
- * process, so a run that starts its own server (CI always does) starts clean.
- * Locally, `reuseExistingServer` means repeated runs accumulate captures.
- */
-test("Backlog's New request captures a request", async ({ page }) => {
-  const before = (await cardIds(page, "Backlog")).length;
-
-  await column(page, "Backlog").getByRole("button", { name: "New request" }).click();
-  await page.getByLabel("New feature request").fill("Rate-limit the merge queue");
-  await page.getByRole("button", { name: "Draft PRD" }).click();
-
-  await expect
-    .poll(async () => (await cardIds(page, "Backlog")).length)
-    .toBeGreaterThan(before);
-  await expect(page.getByText("Rate-limit the merge queue")).toBeVisible();
-});
-
-/*
  * The mock Product Agent's deterministic reroute trigger (see mock.ts): a
  * raw request that says "reroute" is small enough to skip the PRD, so it
  * becomes the one ticket it really is, straight in To Do. Drives the whole
@@ -169,9 +152,7 @@ test("Backlog's New request captures a request", async ({ page }) => {
 test("a Backlog request the mock Product Agent reroutes announces the move, then keeps saying so", async ({ page }) => {
   const title = "Reroute this tiny header fix";
 
-  await column(page, "Backlog").getByRole("button", { name: "New request" }).click();
-  await page.getByLabel("New feature request").fill(title);
-  await page.getByRole("button", { name: "Draft PRD" }).click();
+  await fileBacklogRequest(page, title);
 
   const toast = page.getByRole("status").filter({ hasText: "Moved to To Do" });
   await expect(toast).toBeVisible();

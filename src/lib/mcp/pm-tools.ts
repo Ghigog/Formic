@@ -1,12 +1,12 @@
 import "server-only";
 
-import type { FollowUp } from "@/lib/agents/follow-ups";
 import type { TokenScope } from "@/lib/access-tokens";
 import { withActor } from "@/lib/auth/actor";
 import { credentialsForProject } from "@/lib/auth/credentials";
 import { canSeeBoard } from "@/lib/board/sharing";
 import { repository } from "@/lib/db";
 import type { ProjectSummary, UserRecord } from "@/lib/db/repository";
+import { wordsInTurn } from "@/lib/domain/chat";
 import { COLUMN_LABELS, type ColumnId } from "@/lib/domain/status";
 import { vcs } from "@/lib/vcs";
 import {
@@ -20,6 +20,7 @@ import {
   type AssistantAction,
 } from "@/lib/assistant/actions";
 import { cardReport } from "@/lib/assistant/context";
+import { optionalFollowUpIn } from "@/lib/assistant/optional-follow-up";
 import { postPmMessage } from "@/lib/assistant/pm-messages";
 import type { ToolResult } from "./tools";
 
@@ -225,36 +226,6 @@ export function addFollowUp(caller: PmCaller, input: { board: string; ticket: st
   });
 }
 
-/* Follow-ups nobody asked for, however a create call words them. */
-
-const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
-/**
- * A nice-to-have follow-up an agent left on one of the board's tickets that
- * a new card's text repeats, if any. Creating that card is creating the
- * follow-up, so it goes to the person like add_follow_up does.
- */
-export async function optionalFollowUpIn(
-  projectId: string,
-  texts: string[],
-): Promise<{ ticket: string; followUp: FollowUp } | null> {
-  const repo = repository();
-  const said = texts.map(squash).filter(Boolean);
-  if (!said.length) return null;
-  const tickets = (await repo.boardCards(projectId)).filter((c) => c.kind === "ticket" && !c.archived);
-  for (const card of tickets) {
-    const detail = await repo.ticketDetail(card.id);
-    for (const f of detail?.followUps ?? []) {
-      const open = !f.outcome || f.outcome.kind === "pending" || f.outcome.kind === "proposed";
-      const title = squash(f.title);
-      if (f.need === "nice" && open && title && said.some((s) => s === title || s.includes(title))) {
-        return { ticket: card.key, followUp: f };
-      }
-    }
-  }
-  return null;
-}
-
 /**
  * Before a PM creates cards: when they repeat an optional follow-up, the
  * answer is a proposal and nothing is created. Null when creating may go on.
@@ -270,4 +241,10 @@ export async function gateOptional(caller: PmCaller, boardId: string, texts: str
       title: hit.followUp.title,
     }),
   );
+}
+
+/** What the person wrote that the PM's current turn answers, to quote under a request it files. */
+export async function wordsInPmTurn(projectId: string): Promise<string[]> {
+  const { messages } = await repository().assistantMessages(projectId, { limit: 100 });
+  return wordsInTurn(messages);
 }

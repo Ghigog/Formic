@@ -6,7 +6,6 @@ import type { ComponentProps } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Board } from "./board";
 import { ArchiveView } from "./archive-view";
-import { NewItemDialog, type CaptureColumn } from "./new-item-dialog";
 import { EpicDrawer } from "./epic-drawer";
 import { TicketDrawer, type SubscribeToEvents } from "./ticket-drawer";
 import type { FormicEvent } from "@/lib/domain/events";
@@ -24,7 +23,8 @@ import { AgentEditor } from "./agent-editor";
 import { SetupCard, SetupDialog, type KeylessAgent } from "./setup-dialog";
 import { useRunnerSetup } from "@/lib/hooks/use-runner-setup";
 import { provider, secretNameFor } from "@/lib/llm/providers";
-import type { AgentPreset, ColumnAgents, ColumnOverrides } from "@/lib/domain/entities";
+import type { AgentPreset, ColumnAgents, ColumnOverrides, ScoutAgents } from "@/lib/domain/entities";
+import { ScoutAgentsProvider } from "./scout-agents";
 import type { ColumnId } from "@/lib/domain/status";
 import type { Account } from "./account-menu";
 import type { AssistantControls } from "./assistant";
@@ -46,7 +46,7 @@ import { ColonyPopover, NestButton } from "@/components/colony/nest";
 import type { RerouteNotice } from "@/components/colony/overlays";
 
 /**
- * Client shell: owns the live board state, the capture dialog and the ambient
+ * Client shell: owns the live board state and the ambient
  * bar. Everything it renders is driven by the server plus the event stream.
  *
  * The shell is a fixed-height flex column — header, board, ambient drawer —
@@ -62,6 +62,7 @@ export function BoardShell({
   initialStats,
   initialPresets = [],
   initialColumnAgents = {},
+  initialScoutAgents = null,
   initialAgentUsage = {},
   initialTokenWindow,
   initialSentinels = {},
@@ -88,6 +89,8 @@ export function BoardShell({
   initialStats: AmbientStats;
   initialPresets?: AgentPreset[];
   initialColumnAgents?: ColumnAgents;
+  /** Which agent each column's scouts run on; null for a member, who cannot set them. */
+  initialScoutAgents?: ScoutAgents | null;
   /** What each saved agent has used, in tokens, as of this render. */
   initialAgentUsage?: AgentUsage;
   initialTokenWindow?: TokenWindowView;
@@ -120,7 +123,7 @@ export function BoardShell({
   }, []);
   const [rerouteToast, setRerouteToast] = useState<RerouteNotice | null>(null);
   const rerouteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { cards: boardCards, extras, stats, prdStreams, connection, transition, createEpic, createTicket, refetch } =
+  const { cards: boardCards, extras, stats, prdStreams, connection, transition, refetch } =
     useBoard(initialCards, initialStats, (event, seq) => {
       if (event.type === "agent.limited") agentState.markLimited(event.presetId, event.until, event.note);
       if (event.type === "card.rerouted") {
@@ -180,7 +183,6 @@ export function BoardShell({
     return [...cards, ...sessionArchived, ...archive.filter((c) => !have.has(c.id))];
   }, [archiveWanted, cards, boardCards, archivedIds, archive]);
   const runner = useRunnerSetup(subscribe);
-  const [dialog, setDialog] = useState<{ column: CaptureColumn } | null>(null);
   const [openEpicId, setOpenEpicId] = useState<string | null>(null);
   // The open Epic's state on the board: when it changes, the drawer looks again.
   const openEpic = cards.find((c) => c.id === openEpicId);
@@ -305,6 +307,7 @@ export function BoardShell({
     <ColonyProvider storageKey={`formic:colony:${repoFullName}`} cards={cards} extras={merged} unlockAll={unlockAllSentinels}>
     <SentinelsProvider initial={initialSentinels} level={scoreOf(cards).level} unlockAll={unlockAllSentinels} cards={cards}>
     <PlaytestProvider repoName={repoName} projectId={projectId ?? ""}>
+    <ScoutAgentsProvider initial={initialScoutAgents}>
     <div data-board-root className="flex h-dvh flex-col overflow-hidden">
       <Board
         cards={boardShown}
@@ -325,7 +328,6 @@ export function BoardShell({
           card.kind === "epic" ? setOpenEpicId(card.id) : setOpenTicketId(card.id)
         }
         onShowcase={(epic) => setOpenEpicId(epic.id)}
-        onNewItem={(column) => setDialog({ column })}
         onTransition={transition}
         onArchived={(id) => {
           setArchivedIds((prev) => new Set(prev).add(id));
@@ -376,18 +378,6 @@ export function BoardShell({
           onDelete={agentState.remove}
         />
       )}
-
-      <NewItemDialog
-        open={dialog !== null}
-        column={dialog?.column ?? "backlog"}
-        boardId={boardId}
-        onClose={() => setDialog(null)}
-        onSubmit={(rawRequest, requestId) =>
-          dialog?.column === "todo"
-            ? createTicket(rawRequest, requestId)
-            : createEpic(rawRequest, requestId)
-        }
-      />
 
       <EpicDrawer
         epicId={openEpicId}
@@ -449,6 +439,7 @@ export function BoardShell({
         </div>
       )}
     </div>
+    </ScoutAgentsProvider>
     </PlaytestProvider>
     </SentinelsProvider>
     </ColonyProvider>

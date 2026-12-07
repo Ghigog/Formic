@@ -24,7 +24,8 @@ import type { AssistantMessage, AssistantProposal } from "@/lib/db/repository";
 import { extractJson } from "@/lib/llm/openai-compat";
 import { attachmentsPrompt, startCliAsk } from "@/lib/runner/runner";
 import { vcs, type VcsClient } from "@/lib/vcs";
-import { ASSISTANT_BRANCH_PREFIX, assistantActionSchema, checkAction } from "./actions";
+import { applyAction, ASSISTANT_BRANCH_PREFIX, assistantActionSchema, checkAction, type AssistantAction } from "./actions";
+import { optionalFollowUpIn } from "./optional-follow-up";
 import { boardSnapshot, cardReport, resolveMentions } from "./context";
 import { outOfRoundsMessage, readWindow } from "./reads";
 import {
@@ -37,12 +38,12 @@ import {
   sentinelOfSpeaker,
   sentinelSystemPrompt,
 } from "./guests";
-import { guestLabel, type GuestId } from "@/lib/assistant/guest-ids";
+import { guestLabel, SCOUT_GUEST, type GuestId } from "@/lib/assistant/guest-ids";
 import type { AgentRole } from "@/lib/domain/entities";
-import { DESIGN_RULE, ENGINEERING_PRACTICES, TICKET_TEMPLATE } from "@/lib/agents/prompts";
+import { DESIGN_RULE, ENGINEERING_PRACTICES, SCOUT_EXPLORE_RULE, TICKET_TEMPLATE } from "@/lib/agents/prompts";
 import { askedIn, isQuestion, PM_ANSWER_PREFIX } from "@/lib/domain/question";
 import type { BoardCard } from "@/lib/domain/entities";
-import { kindOf, noticeEvent, threadOrder } from "@/lib/domain/chat";
+import { kindOf, noticeEvent, queuedBatch, threadOrder, wordsInTurn } from "@/lib/domain/chat";
 import { attemptOfJob } from "@/lib/runner/workflow";
 import { finishSessionTurn, startSessionTurn, stopSessionTurn, type TurnOutcome } from "./session";
 
@@ -58,6 +59,8 @@ import { finishSessionTurn, startSessionTurn, stopSessionTurn, type TurnOutcome 
  */
 
 const MAX_TURNS = 16;
+/** How far back a queue of replies is looked for; far more than anyone types while the PM works. */
+const QUEUE_LOOKBACK = 100;
 /** The answer stops itself here, inside the route's maxDuration, so the message never stays pending. */
 export const MAX_ANSWER_MS = CHAT_ANSWER_BUDGET_MS;
 const MAX_FILES_LISTED = 400;
@@ -95,6 +98,19 @@ export const PLAYTEST_RULE = [
 ].join("\n");
 
 /** What Formic itself is, for a board whose repository says nothing about it. Wording from docs/sentinels.md and docs/colony.md. */
+/**
+ * The chat is the one place the person asks for work (docs/plans/dialogue-first.md):
+ * the PM decides what each request becomes, and talks first when it is not yet clear.
+ */
+export const REQUESTS_RULE = [
+  "The person asks for all work here: there is no other way to add a card. Decide what each request becomes:",
+  "- Clear and small (a fix, one behaviour): put it on the board now, and say so in a line.",
+  "- Clear and large (a new capability with its own parts): a Backlog card for a PRD, or an Epic with its tickets when it is already planned.",
+  "- Not clear yet: do not file a guess. Talk it through: say what you think they mean and what you would do, ask what would change your mind, read the code or send a scout. File it once you both know what it is. Changing your mind as you learn is the point; if the idea looks weak, say so.",
+  "When you file a planned Epic, put what the conversation turned down in its decidedAgainst, each with why, so no agent brings it back.",
+  "Several messages may arrive at once. Read them all, then handle each on its own merits.",
+].join("\n");
+
 export const FORMIC_PRODUCT = [
   "What Formic is, so you can explain what the board shows. This holds on every board, whatever its repository:",
   "- The board has five columns: Backlog, To Do, In Progress, In Review and Done. Four agents each do one column's work: the Product Agent turns a request in Backlog into a PRD and an Epic, the Architect Agent drafts the tickets, the Coder Agent builds a ticket in In Progress, and the Reviewer Agent checks its pull request in In Review.",
@@ -144,6 +160,17 @@ export const TOOL_DEFS: ToolDef[] = [
     },
   },
   {
+    name: "send_scout",
+    description:
+      "Send a scout to explore something before anything is planned: what exists, what it would touch, what is hard, and the questions that would change the answer. It runs on the chat's scout agent, changes nothing, and its findings land in this chat after your turn. Use it when an idea is still open and a look at the code would sharpen it.",
+    schema: {
+      type: "object",
+      properties: { brief: { type: "string", description: "What to look into, in a sentence or two." } },
+      required: ["brief"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "write_file",
     description:
       "Create or replace one file, whole, on your own branch (a commit per call). Read the file first and send its full new text. When the change is done, propose open_pull_request with the branch this returns.",
@@ -186,7 +213,7 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: "propose",
     description:
-      "Propose a change to the board. The person sees it with Approve and Dismiss buttons; it only happens if they approve.",
+      "Change the board. Adding cards the person asked for happens at once; anything else (and a nice-to-have follow-up) is shown with Approve and Dismiss buttons and only happens if they approve.",
     schema: {
       type: "object",
       properties: {
@@ -240,6 +267,7 @@ export async function systemPrompt(projectId: string, brief: string | null): Pro
     "- Be the person's single point of contact. Put each question that needs them in plain, warm, non-technical words, one at a time, and pass their answer back with answer_question. Before you do, check their reply answers each question the card asked (openQuestions lists them); when it does not (vague, answers only some, or raises a new doubt), ask a short follow-up instead and call answer_question once the answers are complete, with all of them.",
     "- Ask about priorities when work goes off track or two wishes pull against each other, the way a good project manager would: are we building the right thing, in the right order?",
     "- Answer anything about the repository and the work, and do the work yourself when it is quicker.",
+    "- When an idea is still open and you would be guessing at what it touches, send_scout to explore it first. Its findings come back into this chat.",
     "Speak like a trusted colleague: brief, clear, kind, never technical unless they are.",
     "",
     ...(questions.length
@@ -260,7 +288,9 @@ export async function systemPrompt(projectId: string, brief: string | null): Pro
     "",
     "A card that stops is brought to you first: explain what happened (what the agents tried, what is failing and why) before you ask anything of the person.",
     "",
-    "You can do the work, not only describe it. Each of these is a proposal: it happens only if the person approves it.",
+    REQUESTS_RULE,
+    "",
+    "You can do the work, not only describe it. Adding what the person asked for (create_todo_item, create_backlog_item, create_epic_with_tickets, add_tickets_to_epic) happens at once: say what you added. Everything else is a proposal: it happens only if the person approves it. A nice-to-have they did not ask for is always a proposal: never add it yourself.",
     "- open_pull_request, for a change to the code you made yourself, on your own branch. It goes through CI and review like any other pull request. Make the change yourself, without a ticket, when you can finish and check it in this conversation: a bug fix, a follow-up, a small feature.",
     "- rerun_ci, only for a failure that is not the code's (a network error in an install, a lost runner). A re-run tests the same commit, so a failure in the code fails again; Formic brings main into the branch instead.",
     "- update_branch, to bring main into a ticket's branch. Use it for a blocked card whose fix has since merged to main: the head moves, CI runs on it, and the card goes back to In Review. A conflict goes to the Reviewer Agent.",
@@ -312,11 +342,14 @@ export async function sessionSystemPrompt(projectId: string, brief: string | nul
     "- When an agent asks, settle it if what the person already asked for settles it: answer with answer_card_question, own set to true, and tell the person in a line what you answered and why. When only the person can settle it, put it to them in plain words with your suggested answer.",
     "- Be the person's single point of contact. Speak like a trusted colleague: brief, clear, kind, never technical unless they are.",
     "- A card that stops is brought to you: find out why (card_status: its runs, checks and the failed log), fix it when you can, and tell the person in one line.",
+    "- When an idea is still open and you would be guessing at what it touches, send_scout to explore it first; it changes nothing, and its findings come back into this chat.",
     "- Tidy the board when it gets messy: missing dependencies (add_dependency), branches that need the base (update_branch_from_base). To audit the order, read list_cards: each card lists dependsOn (ticket keys) and waitsFor (Epic keys). Keep the later Epic waiting on the earlier one, never the other way, and never two Epics on each other. Rename an Epic whose title no longer fits (update_card with title) and remove a wrong wait or dependency (remove_dependency). Moving a ticket to another Epic is not something you can do. A dependency is only for a ticket that needs another's change to exist first. Never add one because two tickets touch the same files: Formic already runs those one at a time, in whichever order they start, and a dependency makes one wait for the other to merge even while it sits untouched in To Do.",
     "",
     "Your tools:",
     `- Claude Code's own: read, search, edit and run commands in a checkout of the repository. Read the code before you say anything about it.`,
     `- Formic's, on the MCP server "formic". This board's id is ${projectId}: pass it as board to every one. list_cards and get_card show the board live; card_status shows a card's column, runs, pull request, checks and failed log. Use them before you answer about a card, rather than guessing.`,
+    "",
+    REQUESTS_RULE,
     "",
     "Act, then say what you did. Create tickets and Epics, move cards, re-run checks, answer a card's question, add dependencies, change code and open pull requests without asking first.",
     "Adding a request: one fix or one behaviour that belongs to no Epic on the board goes in with create_todo_card; it lands in To Do as a ticket. create_backlog_card is only for a new capability that needs a PRD and several tickets, and create_epic for one already broken down. Name a card to the person only by the key and column a tool returned or list_cards shows. Never infer a key from its kind, and never explain how the board numbers its cards.",
@@ -474,6 +507,14 @@ export interface TurnContext {
   wrote: Set<string>;
 }
 
+/** The words of a card the PM adds, for an action that adds one; null for any other. */
+function askedForText(action: AssistantAction): string[] | null {
+  if (action.type === "create_todo_item" || action.type === "create_backlog_item") return [action.request];
+  if (action.type === "create_epic_with_tickets") return [action.title, ...action.tickets.map((t) => t.title)];
+  if (action.type === "add_tickets_to_epic") return action.tickets.map((t) => t.title);
+  return null;
+}
+
 export async function runTool(
   call: ToolCall,
   turn: TurnContext,
@@ -510,6 +551,11 @@ export async function runTool(
       const { key } = cardInput.parse(call.input);
       return { content: await cardReport(turn.projectId, key, client), isError: false };
     }
+    if (call.name === "send_scout") {
+      const { brief } = z.object({ brief: z.string().trim().min(1) }).parse(call.input);
+      const { sendChatScout } = await import("./scout");
+      return { content: await sendChatScout(turn.projectId, brief), isError: false };
+    }
     if (call.name === "write_file") {
       const { path, content, message } = writeInput.parse(call.input);
       const clean = path.replace(/^\/+/, "");
@@ -537,6 +583,14 @@ export async function runTool(
       const { summary, action } = proposeInput.parse(call.input);
       const checked = checkAction(action);
       if (!checked.ok) return { content: `Not proposed: ${checked.problem}`, isError: true };
+      // Adding what the person asked for happens at once, as for a Claude Code PM;
+      // a card that repeats an optional follow-up is still theirs to approve.
+      const asked = askedForText(checked.action);
+      if (asked && !(await optionalFollowUpIn(turn.projectId, asked))) {
+        const { messages } = await repository().assistantMessages(turn.projectId, { limit: QUEUE_LOOKBACK });
+        const added = await applyAction(turn.projectId, checked.action, undefined, wordsInTurn(messages));
+        return { content: `Done: ${added}`, isError: false };
+      }
       proposals.push({ summary, action: checked.action, state: "proposed" });
       return {
         content: "Proposed. The person will approve or dismiss it. Do not say it has happened.",
@@ -574,10 +628,23 @@ async function finish(
  * Starts the earliest reply still pending. Called when an answer finishes,
  * fails or is stopped, so the replies queued behind it go one at a time and
  * in order: the one answering is never pending-and-unfinished when this runs.
+ * PM replies queued back to back are one turn (queuedBatch): the PM catches
+ * up on everything the person wrote meanwhile and answers it all at once.
  */
 export async function startNext(projectId: string): Promise<void> {
-  const next = await repository().pendingAssistantMessage(projectId, "assistant");
-  if (next) launch(() => answer(projectId, next.id), `assistant answer ${next.id}`);
+  const repo = repository();
+  const next = await repo.pendingAssistantMessage(projectId, "assistant");
+  if (!next) return;
+  const { messages } = await repo.assistantMessages(projectId, { limit: QUEUE_LOOKBACK });
+  // Only a batch that starts at the earliest pending reply keeps the queue in order.
+  const found = queuedBatch(messages);
+  const batch = found && (found.drop[0] ?? found.answer) === next.id ? found : null;
+  if (batch?.drop.length) {
+    await repo.dropQueuedReplies(batch.drop);
+    await publish(projectId, { type: "assistant.message", messageId: batch.answer });
+  }
+  const id = batch?.answer ?? next.id;
+  launch(() => answer(projectId, id), `assistant answer ${id}`);
 }
 
 /**
@@ -751,17 +818,34 @@ async function guestPrompt(projectId: string, column: NonNullable<ReturnType<typ
  * its latest audit, acting on nothing. An agent that is a CLI one speaks
  * through any API agent on the board instead, so a reply never waits on a job.
  */
+/** A scout sent from the PM chat: it explores what the chat asks, on the chat's scout agent. */
+async function scoutSystemPrompt(projectId: string, brief: string | null): Promise<string> {
+  const project = await projectFor(projectId);
+  return [
+    `You work on a Formic board for the repository ${project.repoFullName} (base branch ${project.baseBranch}).`,
+    ...(brief ? ["", "Your own instructions:", brief.trim()] : []),
+    "",
+    SCOUT_EXPLORE_RULE,
+    "",
+    "Read the repository before you say anything about its code. Answer in short, plain Markdown.",
+  ].join("\n");
+}
+
 async function answerAsGuest(projectId: string, messageId: string, speaker: string): Promise<void> {
   const column = columnOfSpeaker(speaker);
   const sentinelId = sentinelOfSpeaker(speaker);
-  if (!column && !sentinelId) {
+  const scout = speaker === SCOUT_GUEST;
+  if (!column && !sentinelId && !scout) {
     await finish(messageId, { content: `${speaker} does not answer here.`, status: "failed" });
     return;
   }
-  let agent = column ? await columnChatAgentFor(projectId, column) : await assistantAgentFor(projectId);
+  let agent = column
+    ? await columnChatAgentFor(projectId, column)
+    : await assistantAgentFor(projectId, scout ? (await repository().scoutAgents(projectId)).assistant : undefined);
   // Its own instructions stay its own; only the voice it speaks through changes.
   const ownBrief = agent.kind === "cli" ? agent.agent.brief : agent.kind === "api" ? agent.brief : null;
-  if (agent.kind !== "api" && agent.kind !== "limited") {
+  // A scout explores on its own agent, in Actions if it is a CLI one: no voice stands in for it.
+  if (!scout && agent.kind !== "api" && agent.kind !== "limited") {
     const voice = await quickVoice(projectId);
     if (voice) agent = { ...voice, brief: ownBrief };
   }
@@ -773,12 +857,14 @@ async function answerAsGuest(projectId: string, messageId: string, speaker: stri
     return;
   }
   if (agent.kind === "cli") {
-    if (!column) {
+    if (!column && !scout) {
       await finish(messageId, { content: "This agent runs in GitHub Actions, and no API agent is set to speak for it here.", status: "failed" });
       return;
     }
     // No API agent to speak for it: it answers itself, in GitHub Actions, like the PM.
-    const system = await guestPrompt(projectId, column, speaker, agent.agent.brief);
+    const system = column
+      ? await guestPrompt(projectId, column, speaker, agent.agent.brief)
+      : await scoutSystemPrompt(projectId, agent.agent.brief);
     const past = await historyBefore(projectId, messageId);
     await startCliAsk({
       projectId,
@@ -795,6 +881,9 @@ async function answerAsGuest(projectId: string, messageId: string, speaker: stri
   if (column) {
     system = await columnSystemPrompt(projectId, column, speaker as AgentRole, project.repoFullName, agent.brief);
     tools = [...FILE_TOOL_DEFS, TOOL_DEFS.find((t) => t.name === "card_status")!, ACT_ON_CARD_DEF];
+  } else if (scout) {
+    system = await scoutSystemPrompt(projectId, agent.brief);
+    tools = [...FILE_TOOL_DEFS, TOOL_DEFS.find((t) => t.name === "card_status")!];
   } else {
     const prompt = await sentinelSystemPrompt(projectId, sentinelId!);
     if (!prompt) {
@@ -831,7 +920,7 @@ async function answerAsGuest(projectId: string, messageId: string, speaker: stri
   const done: string[] = [];
   const runTool = async (call: ToolCall) => {
     // Reading is not acting: a column agent may look at any card on the board.
-    if (call.name === "card_status" && column) {
+    if (call.name === "card_status" && (column || scout)) {
       try {
         const { key } = cardInput.parse(call.input);
         return { content: await cardReport(projectId, key, client), isError: false };

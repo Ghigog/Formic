@@ -137,6 +137,18 @@ function contract(name: string, make: () => Repository) {
       expect(messages.map((m) => m.kind)).toEqual(["person", "pm", "guest", "notice"]);
     });
 
+    it("drops only queued replies that never started", async () => {
+      const p = await repo.ensureProject({ ownerId: null, repoFullName: `acme/${randomUUID()}`, baseBranch: "main" });
+      const queued = await repo.addAssistantMessage({ projectId: p.id, role: "assistant", content: "", status: "pending" });
+      const started = await repo.addAssistantMessage({ projectId: p.id, role: "assistant", content: "", status: "pending" });
+      await repo.updateAssistantMessage(started.id, { runnerJob: "job-1" });
+      const answered = await repo.addAssistantMessage({ projectId: p.id, role: "assistant", content: "hello" });
+      await repo.dropQueuedReplies([queued.id, started.id, answered.id]);
+      expect(await repo.assistantMessage(queued.id)).toBeNull();
+      expect(await repo.assistantMessage(started.id)).not.toBeNull();
+      expect(await repo.assistantMessage(answered.id)).not.toBeNull();
+    });
+
     it("adds host usage per day and totals it from a given day on", async () => {
       // A random year far in the past, so this case meets neither a real
       // deployment's days nor an earlier run's on a database that is kept.
@@ -1006,7 +1018,7 @@ function contract(name: string, make: () => Repository) {
         expect((await repo.projectById(p.id))?.unlockAllOfferDismissedAt?.getTime()).toBe(first!.getTime());
       });
 
-      it("runs scouts on the column's agent until a scout agent is set, per project", async () => {
+      it("keeps a scout agent per column, the PM chat's included", async () => {
         const p = await project();
         const preset = await repo.savePreset({
           ownerId: null,
@@ -1017,11 +1029,12 @@ function contract(name: string, make: () => Repository) {
           apiKeyCipher: null,
           apiKeyHint: null,
         });
-        expect((await repo.projectById(p.id))?.scoutPresetId).toBeNull();
-        await repo.setScoutAgent(p.id, preset.id);
-        expect((await repo.projectById(p.id))?.scoutPresetId).toBe(preset.id);
-        await repo.setScoutAgent(p.id, null);
-        expect((await repo.projectById(p.id))?.scoutPresetId).toBeNull();
+        expect(await repo.scoutAgents(p.id)).toEqual({});
+        await repo.setScoutAgent(p.id, "in_review", preset.id);
+        await repo.setScoutAgent(p.id, "assistant", preset.id);
+        expect(await repo.scoutAgents(p.id)).toEqual({ in_review: preset.id, assistant: preset.id });
+        await repo.setScoutAgent(p.id, "in_review", null);
+        expect(await repo.scoutAgents(p.id)).toEqual({ assistant: preset.id });
         await repo.deletePreset(preset.id);
       });
 

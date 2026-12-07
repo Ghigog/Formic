@@ -114,7 +114,7 @@ const PRD = {
   summary: "s",
   problem: "p",
   scope: ["x"],
-  outOfScope: [],
+  decidedAgainst: [], outOfScope: [],
   technicalContext: [],
   userStories: [],
   successCriteria: ["y"],
@@ -194,7 +194,7 @@ describe("applyPrd titling the Epic", () => {
     const epic = makeCard({ kind: "epic", status: "waiting", size: null, title: "raw" });
     seedMemory([epic]);
 
-    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who?", why: "Because." }], "Ring the bell");
+    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who?", why: "Because.", proposal: "", because: "" }], "Ring the bell");
 
     expect((await repository().cardById(epic.id))?.title).toBe("Ring the bell");
   });
@@ -205,7 +205,7 @@ describe("applyPrd with the Product Agent's questions", () => {
     const epic = makeCard({ kind: "epic", status: "waiting", size: null });
     seedMemory([epic]);
 
-    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who rings it?", why: "It decides the gesture." }]);
+    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who rings it?", why: "It decides the gesture.", proposal: "", because: "" }]);
 
     const after = await repository().cardById(epic.id);
     expect(after).toMatchObject({ status: "blocked", stalledIn: "backlog" });
@@ -797,7 +797,7 @@ describe("stallDraftingTicket", () => {
 
 describe("a mockup an agent returns", () => {
   const MOCKUP = { fidelity: "lo-fi" as const, html: "<html><body>desktop and phone</body></html>" };
-  const OFFERED = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", mockupOffer: true }]);
+  const OFFERED = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", proposal: "", because: "", mockupOffer: true }]);
 
   // publish() is mocked in this file, so notes are appended directly.
   const note = (epicId: string, text: string) =>
@@ -888,7 +888,7 @@ describe("a mockup an agent returns", () => {
     const epic = makeCard({ kind: "epic", status: "waiting", size: null });
     seedMemory([epic]);
 
-    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who rings it?", why: "" }]);
+    await applyPrd(PROJECT, epic.id, PRD, false, [{ question: "Who rings it?", why: "", proposal: "", because: "" }]);
 
     expect(await repository().attachmentsFor({ epicId: epic.id })).toEqual([]);
     const said = (await repository().cardChatMessages(epic.id)).messages;

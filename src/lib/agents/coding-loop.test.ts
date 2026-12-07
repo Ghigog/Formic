@@ -521,13 +521,32 @@ describe("explore", () => {
 
 describe("a question in finish", () => {
   it("stops the run as a question for the person, waiting on their answer", async () => {
-    scriptedTurns([[{ name: "finish", args: { ...finish.args, question: "Should a tap ring the bell, or only a swing? A tap risks misclicks." } }]]);
+    const question = {
+      question: "Should a tap ring the bell, or only a swing?",
+      why: "A tap risks misclicks.",
+      proposal: "Only a swing.",
+      because: "It is what the ticket describes.",
+      objection: "The ticket's tap target is too small to hit reliably.",
+    };
+    scriptedTurns([[{ name: "finish", args: { ...finish.args, question } }]]);
     const out = await runIn(new MemoryWorkspace({}), []);
     expect(out).toMatchObject({ ok: false, blocked: true });
     const reason = !out.ok ? out.error : "";
     expect(isQuestion(reason)).toBe(true);
     expect(reason).toContain("The Coder Agent is waiting for your answer");
     expect(reason).toContain("Should a tap ring the bell, or only a swing?");
+    expect(reason).toContain("Proposal: Only a swing.");
+    expect(reason).toContain("Because: It is what the ticket describes.");
+    expect(reason).toContain("Objection: The ticket's tap target is too small to hit reliably.");
+  });
+
+  it("sends a question without a proposal back to the model", async () => {
+    scriptedTurns([
+      [{ name: "finish", args: { ...finish.args, question: { question: "Tap or swing?", why: "w", proposal: "", because: "" } } }],
+      [finish],
+    ]);
+    const out = await runIn(new MemoryWorkspace({}), []);
+    expect(out.ok).toBe(true);
   });
 });
 

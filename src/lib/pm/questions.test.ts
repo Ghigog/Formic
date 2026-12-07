@@ -17,7 +17,7 @@ import { MockVcsClient, resetVcs, setVcs } from "@/lib/vcs";
 
 const PROJECT = "project_default";
 const REASON = questionReason("The Architect Agent", [
-  { question: "Should the reduced-motion fix cover components too, or only globals.css?", why: "It sets the ticket's scope." },
+  { question: "Should the reduced-motion fix cover components too, or only globals.css?", why: "It sets the ticket's scope.", proposal: "", because: "" },
 ]);
 
 /** A stand-in OpenAI-format provider that replies from a script. */
@@ -94,7 +94,7 @@ describe("questionPrompt", () => {
   });
 
   it("forbids accepting or declining an offered mockup and allows answering only from the person's words", () => {
-    const offered = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", mockupOffer: true }]);
+    const offered = questionReason("The Product Agent", [{ question: "Where does the bell go?", why: "It sets the layout.", proposal: "", because: "", mockupOffer: true }]);
     const text = questionPrompt({ key: "EPIC-9", title: "Motion" }, offered);
     expect(text).toContain("Never accept or decline that offer");
     expect(text).toContain("only when the person's own words settle it");
@@ -147,7 +147,7 @@ describe("the PM on call", () => {
 
     await useAgent("groq");
     const sent = fakeProvider([]);
-    await wakePm(PROJECT, epic.id, questionReason("The Designer", [{ question: "Warm or cool?", why: "Taste." }]));
+    await wakePm(PROJECT, epic.id, questionReason("The Designer", [{ question: "Warm or cool?", why: "Taste.", proposal: "", because: "" }]));
     expect(sent).toEqual([]);
     expect((await repository().assistantMessages(PROJECT)).messages).toEqual([]);
   });

@@ -181,7 +181,13 @@ describe("LoopCoderAgent on a spike", () => {
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
       if (!init?.body) return Response.json({ data: [] });
       bodies.push(JSON.parse(String(init.body)));
-      const args = { summary: "s", detail: "d", verified_with: null, question: "Should the spike cover iOS too? It doubles the work." };
+      const question = {
+        question: "Should the spike cover iOS too?",
+        why: "It doubles the work.",
+        proposal: "Android only.",
+        because: "Most users are on Android.",
+      };
+      const args = { summary: "s", detail: "d", verified_with: null, question };
       return Response.json({
         choices: [
           {

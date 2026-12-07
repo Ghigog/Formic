@@ -681,7 +681,7 @@ describe("unread PM messages", () => {
 });
 
 describe("per-board PM drafts", () => {
-  const field = () => screen.getByPlaceholderText(/Ask the PM about/) as HTMLTextAreaElement;
+  const field = () => screen.getByPlaceholderText("New ticket?") as HTMLTextAreaElement;
 
   it("keeps an unsent AskBox draft on its own board, including across a re-render", async () => {
     const user = userEvent.setup();

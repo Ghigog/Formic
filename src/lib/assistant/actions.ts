@@ -13,6 +13,7 @@ import { repository } from "@/lib/db";
 import { validateDag } from "@/lib/domain/dag";
 import { describeProblems } from "@/lib/domain/problems";
 import { prdFromTickets } from "@/lib/domain/planned-epic";
+import { inTheirWords } from "@/lib/domain/chat";
 import { COLUMN_LABELS, COLUMNS, columnOf, hasActiveRun } from "@/lib/domain/status";
 import { publish } from "@/lib/events/bus";
 import { positionForIndex } from "@/lib/ordering";
@@ -88,6 +89,10 @@ export const assistantActionSchema = z.discriminatedUnion("type", [
     title: z.string().trim().min(1).max(80),
     summary: z.string().trim().min(1).describe("What this Epic delivers, in a sentence or two."),
     tickets: z.array(ticketSpecSchema).min(1).max(12),
+    decidedAgainst: z
+      .array(z.string().trim().min(1))
+      .optional()
+      .describe("Ideas the conversation turned down, each with why in one line, so no agent brings one back."),
   }),
   z.object({
     type: z.literal("add_tickets_to_epic"),
@@ -193,12 +198,20 @@ export function checkAction(
   return { ok: true, action };
 }
 
-/** Makes an approved change. Returns what now exists, for the conversation. */
-export async function applyAction(projectId: string, action: AssistantAction, approvedBy?: string): Promise<string> {
+/**
+ * Makes an approved change. Returns what now exists, for the conversation.
+ * `words`: what the person wrote, quoted under the request of a card it adds.
+ */
+export async function applyAction(
+  projectId: string,
+  action: AssistantAction,
+  approvedBy?: string,
+  words: readonly string[] = [],
+): Promise<string> {
   if (action.type === "revise_rubric_check") return reviseRubric(projectId, action, approvedBy);
   if (action.type === "create_todo_item") {
     const shots = await ownScreenshots(projectId, action.screenshots ?? []);
-    const card = await boardPorts().service.createTodoItem(projectId, action.request);
+    const card = await boardPorts().service.createTodoItem(projectId, inTheirWords(action.request, words));
     // Copied, not moved: the note keeps its picture in the chat.
     for (const shot of shots) {
       const content = await repository().attachmentContent(shot.id);
@@ -217,7 +230,7 @@ export async function applyAction(projectId: string, action: AssistantAction, ap
   }
   if (action.type === "create_backlog_item") {
     const shots = await ownScreenshots(projectId, action.screenshots ?? []);
-    const card = await boardPorts().service.createBacklogItem(projectId, action.request);
+    const card = await boardPorts().service.createBacklogItem(projectId, inTheirWords(action.request, words));
     // Copied, not moved: the note keeps its picture in the chat.
     for (const shot of shots) {
       const content = await repository().attachmentContent(shot.id);
@@ -248,10 +261,10 @@ export async function applyAction(projectId: string, action: AssistantAction, ap
   const epic = await repo.createEpic({
     projectId,
     title: action.title,
-    rawRequest: action.summary,
+    rawRequest: inTheirWords(action.summary, words),
     position: 0,
   });
-  await placePlannedEpic(projectId, epic.id, { summary: action.summary, tickets });
+  await placePlannedEpic(projectId, epic.id, { summary: action.summary, tickets, decidedAgainst: action.decidedAgainst });
   await applyTickets(projectId, epic.id, tickets);
   return `Added ${epic.key} to To Do with ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}.`;
 }
@@ -265,10 +278,14 @@ export async function applyAction(projectId: string, action: AssistantAction, ap
 export async function placePlannedEpic(
   projectId: string,
   epicId: string,
-  plan: { summary: string; tickets: ReadonlyArray<{ key: string; title: string; description: string; acceptanceCriteria: string[] }> },
+  plan: {
+    summary: string;
+    tickets: ReadonlyArray<{ key: string; title: string; description: string; acceptanceCriteria: string[] }>;
+    decidedAgainst?: readonly string[];
+  },
 ): Promise<void> {
   const repo = repository();
-  await repo.setEpicPrd(epicId, prdFromTickets(plan.summary, plan.tickets), false);
+  await repo.setEpicPrd(epicId, prdFromTickets(plan.summary, plan.tickets, plan.decidedAgainst), false);
   const positions = await repo.columnPositions(projectId, "todo");
   await repo.move({
     cardId: epicId,

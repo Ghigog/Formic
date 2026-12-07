@@ -74,7 +74,7 @@ function renderBoard(
       projectName="Formic"
       repoFullName="formic-labs/formic-web"
       onOpenCard={vi.fn()}
-      onNewItem={vi.fn()}
+     
       onTransition={onTransition}
       {...overrides}
     />,
@@ -94,7 +94,6 @@ describe("Board column views", () => {
       projectName: "Formic",
       repoFullName: "formic-labs/formic-web",
       onOpenCard: vi.fn(),
-      onNewItem: vi.fn(),
       onTransition,
     };
     const { rerender } = render(<Board cards={cards} {...props} />);
@@ -210,26 +209,9 @@ describe("Board, on a wide screen", () => {
     }
   });
 
-  it("starts new requests from Backlog and To Do, and nowhere else on a wide screen", async () => {
-    const onNewItem = vi.fn();
-    renderBoard([makeCard({ status: "draft" })], { onNewItem });
-
-    const buttons = screen.getAllByRole("button", { name: "New request" });
-    expect(buttons).toHaveLength(2);
-
-    const backlog = screen.getByRole("region", { name: "Backlog" });
-    const todo = screen.getByRole("region", { name: "To Do" });
-    const backlogButton = buttons.find((b) => backlog.contains(b));
-    const todoButton = buttons.find((b) => todo.contains(b));
-    expect(backlogButton).toBeDefined();
-    expect(todoButton).toBeDefined();
-
-    const user = userEvent.setup();
-    await user.click(backlogButton!);
-    expect(onNewItem).toHaveBeenCalledWith("backlog");
-
-    await user.click(todoButton!);
-    expect(onNewItem).toHaveBeenCalledWith("todo");
+  it("has no New request button: work is asked for in the PM chat", () => {
+    renderBoard([makeCard({ status: "draft" })]);
+    expect(screen.queryByRole("button", { name: "New request" })).toBeNull();
   });
 
   it("sends a card on with its arrow: one typed transition", async () => {
@@ -359,7 +341,6 @@ describe("Board, as the server moves cards", () => {
       projectName: "Formic",
       repoFullName: "formic-labs/formic-web",
       onOpenCard: vi.fn(),
-      onNewItem: vi.fn(),
       onTransition: vi.fn(),
     };
     const { rerender } = render(<Board cards={[card]} {...props} />);
@@ -379,20 +360,20 @@ describe("Board remembering collapsed epics", () => {
     const [epic, ...kids] = makeEpicWithChildren({ status: "ready" }, [{ status: "ready" }]);
     const cards = [epic!, ...kids];
     const { unmount } = render(
-      <Board cards={cards} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onNewItem={vi.fn()} onTransition={vi.fn()} />,
+      <Board cards={cards} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onTransition={vi.fn()} />,
     );
     await userEvent.click(await screen.findByRole("button", { name: "Collapse child tickets" }));
     expect(screen.getByRole("button", { name: "Expand child tickets" })).toBeInTheDocument();
     unmount();
 
     const again = render(
-      <Board cards={cards} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onNewItem={vi.fn()} onTransition={vi.fn()} />,
+      <Board cards={cards} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onTransition={vi.fn()} />,
     );
     await userEvent.click(await screen.findByRole("button", { name: "Expand child tickets" }));
     again.unmount();
 
     render(
-      <Board cards={cards} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onNewItem={vi.fn()} onTransition={vi.fn()} />,
+      <Board cards={cards} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onTransition={vi.fn()} />,
     );
     expect(await screen.findByRole("button", { name: "Collapse child tickets" })).toBeInTheDocument();
   });
@@ -402,7 +383,7 @@ describe("Board, below 768px", () => {
   it("hides the column area until the client has resolved the viewport", async () => {
     setViewportMatches(true);
     const board = (
-      <Board cards={[makeCard({ status: "draft" })]} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onNewItem={vi.fn()} onTransition={vi.fn()} />
+      <Board cards={[makeCard({ status: "draft" })]} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onTransition={vi.fn()} />
     );
     // The server render (and hydration) is what runs before the mount effect.
     const html = renderToString(board);
@@ -435,7 +416,7 @@ describe("Board, below 768px", () => {
     const carry = () => act(() => void window.dispatchEvent(new CustomEvent("formic:queen-carry", { detail: { on: true } })));
     setViewportMatches(true);
     const phone = render(
-      <Board cards={[makeCard({ status: "ready" })]} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onNewItem={vi.fn()} onTransition={vi.fn()} />,
+      <Board cards={[makeCard({ status: "ready" })]} projectName="Formic" repoFullName="a/b" onOpenCard={vi.fn()} onTransition={vi.fn()} />,
     );
     await screen.findByRole("region", { name: "Backlog" });
     carry();
@@ -869,7 +850,6 @@ describe("Board, redrawing", () => {
       projectName: "Formic",
       repoFullName: "formic-labs/formic-web",
       onOpenCard: vi.fn(),
-      onNewItem: vi.fn(),
       onTransition: vi.fn(),
     };
     const { rerender } = render(<Board cards={[moving, ...others]} {...props} />);

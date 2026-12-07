@@ -43,7 +43,7 @@ function renderBoard(cards = [ticket]) {
       projectName="Formic"
       repoFullName="formic-labs/formic-web"
       onOpenCard={vi.fn()}
-      onNewItem={vi.fn()}
+     
       onTransition={onTransition}
     />,
   );

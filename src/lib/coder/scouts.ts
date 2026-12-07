@@ -126,7 +126,7 @@ export async function sendScouts(
 
   // A scout sent before and never picked from is replaced.
   if (before.length) await repo.deleteTickets(before.map((s) => s.id));
-  await repo.createScouts(ticketId, [{ brief: SCOUT_APPROACHES[3], presetId: project?.scoutPresetId ?? null }]);
+  await repo.createScouts(ticketId, [{ brief: SCOUT_APPROACHES[3], presetId: (await repo.scoutAgents(projectId)).in_progress ?? null }]);
   await repo.updateTicket(ticketId, { scouts: 1, scoutPick: null, scoutWhy: input.auto ? AUTO_SCOUTED : null });
 
   // Already running its own attempt: the scout goes out beside it. Queued,
