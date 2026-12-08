@@ -18,7 +18,12 @@ export const FACTORY_PROJECTS = 3;
 
 export function factoryProgress(levels: readonly number[]) {
   const ready = levels.filter((lv) => lv >= FACTORY_LEVEL).length;
-  return { ready, needed: FACTORY_PROJECTS, level: FACTORY_LEVEL, unlocked: ready >= FACTORY_PROJECTS };
+  return {
+    ready,
+    needed: FACTORY_PROJECTS,
+    level: FACTORY_LEVEL,
+    unlocked: ready >= FACTORY_PROJECTS,
+  };
 }
 
 export function factoryUnlocked(levels: readonly number[]): boolean {
@@ -29,9 +34,27 @@ export function factoryUnlocked(levels: readonly number[]): boolean {
 export const BUILDINGS = {
   product: { label: "Product", column: "backlog", unit: "cards", capacity: 3 },
   architect: { label: "Architect", column: "todo", unit: "cards", capacity: 2 },
-  coders: { label: "Coders", column: "in_progress", unit: "points", capacity: 13 },
-  reviewer: { label: "Reviewers", column: "in_review", unit: "points", capacity: 13 },
-} as const satisfies Record<string, { label: string; column: ColumnId; unit: "cards" | "points"; capacity: number }>;
+  coders: {
+    label: "Coders",
+    column: "in_progress",
+    unit: "points",
+    capacity: 13,
+  },
+  reviewer: {
+    label: "Reviewers",
+    column: "in_review",
+    unit: "points",
+    capacity: 13,
+  },
+} as const satisfies Record<
+  string,
+  {
+    label: string;
+    column: ColumnId;
+    unit: "cards" | "points";
+    capacity: number;
+  }
+>;
 
 export type BuildingType = keyof typeof BUILDINGS;
 export const BUILDING_TYPES = Object.keys(BUILDINGS) as BuildingType[];
@@ -39,11 +62,24 @@ export const BUILDING_TYPES = Object.keys(BUILDINGS) as BuildingType[];
 export const MAX_CAPACITY = 40;
 export const MAX_SCOUTS = 4;
 
-const at = { x: z.number().int().min(0).max(20_000), y: z.number().int().min(0).max(20_000) };
+const at = {
+  x: z.number().int().min(0).max(20_000),
+  y: z.number().int().min(0).max(20_000),
+};
 const id = z.string().min(1).max(64);
 
-const colonySchema = z.object({ id, kind: z.literal("colony"), projectId: id, ...at });
-const pileSchema = z.object({ id, kind: z.literal("pile"), presetId: id, ...at });
+const colonySchema = z.object({
+  id,
+  kind: z.literal("colony"),
+  projectId: id,
+  ...at,
+});
+const pileSchema = z.object({
+  id,
+  kind: z.literal("pile"),
+  presetId: id,
+  ...at,
+});
 const buildingSchema = z.object({
   id,
   kind: z.literal("building"),
@@ -65,7 +101,11 @@ const trailSchema = z.object({
 });
 
 export const factorySchema = z.object({
-  nodes: z.array(z.discriminatedUnion("kind", [colonySchema, pileSchema, buildingSchema])).max(500),
+  nodes: z
+    .array(
+      z.discriminatedUnion("kind", [colonySchema, pileSchema, buildingSchema]),
+    )
+    .max(500),
   trails: z.array(trailSchema).max(2000),
 });
 
@@ -78,7 +118,10 @@ export type Trail = z.infer<typeof trailSchema>;
 export type TrailKind = "fetch" | "supply" | "pass";
 
 /** What a trail from one node to another would be, or null when it makes no sense. */
-export function trailKind(from: FactoryNode | undefined, to: FactoryNode | undefined): TrailKind | null {
+export function trailKind(
+  from: FactoryNode | undefined,
+  to: FactoryNode | undefined,
+): TrailKind | null {
   if (!from || !to || from.id === to.id) return null;
   if (from.kind === "colony" && to.kind === "pile") return "fetch";
   if (from.kind === "pile" && to.kind === "building") return "supply";
@@ -89,19 +132,26 @@ export function trailKind(from: FactoryNode | undefined, to: FactoryNode | undef
 const byId = (factory: Factory) => new Map(factory.nodes.map((n) => [n.id, n]));
 
 /** Which pile each project's ants bring to a building: only from piles that project fetches from. */
-export function suppliers(factory: Factory, buildingId: string): Array<{ projectId: string; presetId: string }> {
+export function suppliers(
+  factory: Factory,
+  buildingId: string,
+): Array<{ projectId: string; presetId: string }> {
   const nodes = byId(factory);
   const fetches = new Set<string>();
   for (const t of factory.trails) {
     const from = nodes.get(t.from);
-    if (from?.kind === "colony" && nodes.get(t.to)?.kind === "pile") fetches.add(`${from.projectId}:${t.to}`);
+    if (from?.kind === "colony" && nodes.get(t.to)?.kind === "pile")
+      fetches.add(`${from.projectId}:${t.to}`);
   }
   const found: Array<{ projectId: string; presetId: string }> = [];
   for (const t of factory.trails) {
     const pile = nodes.get(t.from);
     if (t.to !== buildingId || pile?.kind !== "pile") continue;
     for (const projectId of t.projectIds ?? []) {
-      if (fetches.has(`${projectId}:${pile.id}`) && !found.some((s) => s.projectId === projectId)) {
+      if (
+        fetches.has(`${projectId}:${pile.id}`) &&
+        !found.some((s) => s.projectId === projectId)
+      ) {
         found.push({ projectId, presetId: pile.presetId });
       }
     }
@@ -115,7 +165,13 @@ export function suppliers(factory: Factory, buildingId: string): Array<{ project
  * that pile when none is named. Returns the factory unchanged when the trail
  * makes no sense.
  */
-export function connect(factory: Factory, a: string, b: string, trailId: string, carrierProjectId?: string): Factory {
+export function connect(
+  factory: Factory,
+  a: string,
+  b: string,
+  trailId: string,
+  carrierProjectId?: string,
+): Factory {
   const nodes = byId(factory);
   let from = nodes.get(a);
   let to = nodes.get(b);
@@ -124,34 +180,67 @@ export function connect(factory: Factory, a: string, b: string, trailId: string,
   if (!kind || !from || !to) return factory;
   const had = factory.trails.find((t) => t.from === from.id && t.to === to.id);
   if (kind !== "supply") {
-    return had ? factory : { ...factory, trails: [...factory.trails, { id: trailId, from: from.id, to: to.id }] };
+    return had
+      ? factory
+      : {
+          ...factory,
+          trails: [
+            ...factory.trails,
+            { id: trailId, from: from.id, to: to.id },
+          ],
+        };
   }
   const fetching = factory.trails.flatMap((t) => {
     const colony = nodes.get(t.from);
-    return t.to === from.id && colony?.kind === "colony" ? [colony.projectId] : [];
+    return t.to === from.id && colony?.kind === "colony"
+      ? [colony.projectId]
+      : [];
   });
   const who = carrierProjectId ? [carrierProjectId] : fetching;
   if (who.length === 0) return factory;
   const projectIds = [...new Set([...(had?.projectIds ?? []), ...who])];
-  if (had) return { ...factory, trails: factory.trails.map((t) => (t === had ? { ...t, projectIds } : t)) };
-  return { ...factory, trails: [...factory.trails, { id: trailId, from: from.id, to: to.id, projectIds }] };
+  if (had)
+    return {
+      ...factory,
+      trails: factory.trails.map((t) => (t === had ? { ...t, projectIds } : t)),
+    };
+  return {
+    ...factory,
+    trails: [
+      ...factory.trails,
+      { id: trailId, from: from.id, to: to.id, projectIds },
+    ],
+  };
 }
 
 /** Why a stored or posted factory cannot be kept, one line each. Empty when it can. */
 export function problems(factory: Factory): string[] {
   const found: string[] = [];
   const nodes = byId(factory);
-  if (nodes.size !== factory.nodes.length) found.push("Two things on the map share an id.");
+  if (nodes.size !== factory.nodes.length)
+    found.push("Two things on the map share an id.");
   const seen = new Set<string>();
   for (const n of factory.nodes) {
-    const key = n.kind === "colony" ? `colony:${n.projectId}` : n.kind === "pile" ? `pile:${n.presetId}` : null;
-    if (key && seen.has(key)) found.push(n.kind === "colony" ? "A project has two colonies." : "An agent has two piles.");
+    const key =
+      n.kind === "colony"
+        ? `colony:${n.projectId}`
+        : n.kind === "pile"
+          ? `pile:${n.presetId}`
+          : null;
+    if (key && seen.has(key))
+      found.push(
+        n.kind === "colony"
+          ? "A project has two colonies."
+          : "An agent has two piles.",
+      );
     if (key) seen.add(key);
   }
   const trails = new Set<string>();
   for (const t of factory.trails) {
-    if (!trailKind(nodes.get(t.from), nodes.get(t.to))) found.push(`Trail ${t.id} joins two things that cannot be joined.`);
-    if (trails.has(`${t.from}>${t.to}`)) found.push(`Trail ${t.id} is laid twice.`);
+    if (!trailKind(nodes.get(t.from), nodes.get(t.to)))
+      found.push(`Trail ${t.id} joins two things that cannot be joined.`);
+    if (trails.has(`${t.from}>${t.to}`))
+      found.push(`Trail ${t.id} is laid twice.`);
     trails.add(`${t.from}>${t.to}`);
   }
   return found;
@@ -162,16 +251,75 @@ export function problems(factory: Factory): string[] {
  * are gone, the trails that touched them, and the projects named on a supply
  * trail that have left the map.
  */
-export function reconcile(factory: Factory, projectIds: ReadonlySet<string>, presetIds: ReadonlySet<string>): Factory {
+export function reconcile(
+  factory: Factory,
+  projectIds: ReadonlySet<string>,
+  presetIds: ReadonlySet<string>,
+): Factory {
   const nodes = factory.nodes.filter(
-    (n) => (n.kind !== "colony" || projectIds.has(n.projectId)) && (n.kind !== "pile" || presetIds.has(n.presetId)),
+    (n) =>
+      (n.kind !== "colony" || projectIds.has(n.projectId)) &&
+      (n.kind !== "pile" || presetIds.has(n.presetId)),
   );
   const kept = new Set(nodes.map((n) => n.id));
-  const onMap = new Set(nodes.flatMap((n) => (n.kind === "colony" ? [n.projectId] : [])));
+  const onMap = new Set(
+    nodes.flatMap((n) => (n.kind === "colony" ? [n.projectId] : [])),
+  );
   const trails = factory.trails
     .filter((t) => kept.has(t.from) && kept.has(t.to))
-    .map((t) => (t.projectIds ? { ...t, projectIds: t.projectIds.filter((p) => onMap.has(p)) } : t));
+    .map((t) =>
+      t.projectIds
+        ? { ...t, projectIds: t.projectIds.filter((p) => onMap.has(p)) }
+        : t,
+    );
   return { nodes, trails };
+}
+
+/**
+ * The projects whose ants walk a trail: the colony's own on its way to a
+ * pile, those carrying along a supply trail, and on a trail between
+ * buildings, every project whose work the first building does.
+ */
+export function walkers(factory: Factory, trail: Trail): string[] {
+  const nodes = byId(factory);
+  const from = nodes.get(trail.from);
+  const to = nodes.get(trail.to);
+  const kind = trailKind(from, to);
+  if (!kind || !from || !to) return [];
+  if (from.kind === "colony") return [from.projectId];
+  if (kind === "supply")
+    return suppliers(factory, to.id)
+      .filter(
+        (s) =>
+          trail.projectIds?.includes(s.projectId) &&
+          from.kind === "pile" &&
+          s.presetId === from.presetId,
+      )
+      .map((s) => s.projectId);
+  return suppliers(factory, from.id).map((s) => s.projectId);
+}
+
+/** What sits in each column of each project's board right now. */
+export type Load = Readonly<
+  Record<string, Partial<Record<ColumnId, { cards: number; points: number }>>>
+>;
+
+/**
+ * How full a building is: the work in its column on every project that
+ * brings it a model, counted in the building's own unit. A project that
+ * brings none has no work here, whatever its board holds.
+ */
+export function usage(
+  factory: Factory,
+  building: Building,
+  load: Load,
+): { used: number; capacity: number; unit: "cards" | "points" } {
+  const { column, unit } = BUILDINGS[building.type];
+  const used = suppliers(factory, building.id).reduce(
+    (sum, s) => sum + (load[s.projectId]?.[column]?.[unit] ?? 0),
+    0,
+  );
+  return { used, capacity: building.capacity, unit };
 }
 
 /** Where the default factory puts things, in map pixels. */
@@ -183,16 +331,25 @@ const GRID = { left: 40, garden: 122, soil: 352, column: 220, row: 190 };
  * buildings in a line, and the trails that make each project's ants carry its
  * column's agent to that column's building.
  */
-export function defaultFactory(projects: ReadonlyArray<{ id: string }>, agents: Readonly<Record<string, ColumnAgents>>): Factory {
+export function defaultFactory(
+  projects: ReadonlyArray<{ id: string }>,
+  agents: Readonly<Record<string, ColumnAgents>>,
+): Factory {
   const nodes: FactoryNode[] = [];
   const trails: Trail[] = [];
   const trail = (from: string, to: string, projectId?: string) => {
     const had = trails.find((t) => t.from === from && t.to === to);
     if (had) {
-      if (projectId && !had.projectIds?.includes(projectId)) had.projectIds = [...(had.projectIds ?? []), projectId];
+      if (projectId && !had.projectIds?.includes(projectId))
+        had.projectIds = [...(had.projectIds ?? []), projectId];
       return;
     }
-    trails.push({ id: `t${trails.length + 1}`, from, to, ...(projectId ? { projectIds: [projectId] } : {}) });
+    trails.push({
+      id: `t${trails.length + 1}`,
+      from,
+      to,
+      ...(projectId ? { projectIds: [projectId] } : {}),
+    });
   };
 
   BUILDING_TYPES.forEach((type, i) => {
@@ -214,14 +371,26 @@ export function defaultFactory(projects: ReadonlyArray<{ id: string }>, agents: 
   const piles = new Map<string, string>();
   projects.forEach((project, row) => {
     const colony = `colony-${project.id}`;
-    nodes.push({ id: colony, kind: "colony", projectId: project.id, x: GRID.left, y: GRID.soil + GRID.row * row });
+    nodes.push({
+      id: colony,
+      kind: "colony",
+      projectId: project.id,
+      x: GRID.left,
+      y: GRID.soil + GRID.row * row,
+    });
     for (const type of BUILDING_TYPES) {
       const presetId = agents[project.id]?.[BUILDINGS[type].column];
       if (!presetId) continue;
       let pile = piles.get(presetId);
       if (!pile) {
         pile = `pile-${presetId}`;
-        nodes.push({ id: pile, kind: "pile", presetId, x: GRID.left + GRID.column * piles.size, y: GRID.garden });
+        nodes.push({
+          id: pile,
+          kind: "pile",
+          presetId,
+          x: GRID.left + GRID.column * piles.size,
+          y: GRID.garden,
+        });
         piles.set(presetId, pile);
       }
       trail(colony, pile);

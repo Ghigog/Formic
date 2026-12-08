@@ -3,8 +3,31 @@ import "server-only";
 import { repository } from "@/lib/db";
 import { ownerScope } from "@/lib/auth/user";
 import { scoreOf } from "@/lib/colony/game";
-import { defaultFactory, factoryProgress, reconcile, type Factory } from "@/lib/domain/factory";
+import { columnOf, type ColumnId } from "@/lib/domain/status";
+import {
+  defaultFactory,
+  factoryProgress,
+  reconcile,
+  type Factory,
+  type Load,
+} from "@/lib/domain/factory";
+import type { BoardCard } from "@/lib/domain/entities";
 import type { UserRecord } from "@/lib/db/repository";
+
+export type FactoryView = Awaited<ReturnType<typeof factoryFor>>;
+
+/** What sits in each column of a board, in cards and in story points. */
+export function loadOf(
+  cards: readonly BoardCard[],
+): Partial<Record<ColumnId, { cards: number; points: number }>> {
+  const load: Partial<Record<ColumnId, { cards: number; points: number }>> = {};
+  for (const card of cards) {
+    const at = (load[columnOf(card)] ??= { cards: 0, points: 0 });
+    at.cards += 1;
+    at.points += card.storyPoints ?? 0;
+  }
+  return load;
+}
 
 /**
  * A person's factory with what it is drawn from: their own projects and
@@ -13,24 +36,45 @@ import type { UserRecord } from "@/lib/db/repository";
 export async function factoryFor(user: UserRecord) {
   const repo = repository();
   const scope = ownerScope(user);
-  const [own, presets, stored] = await Promise.all([repo.listProjects(scope), repo.listPresets(scope), repo.factory(user.id)]);
-  const projects = await Promise.all(
-    own.map(async (p) => ({ id: p.id, name: p.name, level: scoreOf(await repo.boardCards(p.id)).level })),
+  const [own, presets, stored] = await Promise.all([
+    repo.listProjects(scope),
+    repo.listPresets(scope),
+    repo.factory(user.id),
+  ]);
+  const boards = await Promise.all(
+    own.map(async (p) => ({ project: p, cards: await repo.boardCards(p.id) })),
+  );
+  const projects = boards.map(({ project, cards }) => ({
+    id: project.id,
+    name: project.name,
+    level: scoreOf(cards).level,
+  }));
+  const load: Load = Object.fromEntries(
+    boards.map(({ project, cards }) => [project.id, loadOf(cards)]),
   );
   const projectIds = new Set(projects.map((p) => p.id));
   const presetIds = new Set(presets.map((p) => p.id));
-  const factory: Factory = stored
-    ? reconcile(stored, projectIds, presetIds)
-    : reconcile(
-        defaultFactory(projects, Object.fromEntries(await Promise.all(own.map(async (p) => [p.id, await repo.columnAgents(p.id)] as const)))),
-        projectIds,
-        presetIds,
-      );
+  const drawn: Factory =
+    stored ??
+    defaultFactory(
+      projects,
+      Object.fromEntries(
+        await Promise.all(
+          own.map(async (p) => [p.id, await repo.columnAgents(p.id)] as const),
+        ),
+      ),
+    );
   return {
     progress: factoryProgress(projects.map((p) => p.level)),
     saved: stored !== null,
-    factory,
+    factory: reconcile(drawn, projectIds, presetIds),
     projects,
-    agents: presets.map((p) => ({ id: p.id, name: p.name, provider: p.provider, model: p.model })),
+    agents: presets.map((p) => ({
+      id: p.id,
+      name: p.name,
+      provider: p.provider,
+      model: p.model,
+    })),
+    load,
   };
 }

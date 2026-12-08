@@ -445,7 +445,11 @@
  */
 .ant-trail {
   height: 3px;
-  background-image: radial-gradient(circle, var(--clay) 1.1px, transparent 1.6px);
+  background-image: radial-gradient(
+    circle,
+    var(--clay) 1.1px,
+    transparent 1.6px
+  );
   background-size: 7px 3px;
   background-repeat: repeat-x;
   animation: ant-march 0.9s linear infinite;
@@ -646,7 +650,8 @@
  * the other, both sides in opposition.
  */
 .guide-ant {
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45)) drop-shadow(0 0 6px rgb(251 249 245 / 0.16));
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45))
+    drop-shadow(0 0 6px rgb(251 249 245 / 0.16));
 }
 
 .guide-ant-antennae {
@@ -823,8 +828,16 @@
 /* Lit from the middle, dark at the walls: a tunnel, not a wallpaper. */
 .dig-earth-tunnel {
   background:
-    radial-gradient(ellipse 55% 45% at 50% 50%, rgb(224 163 60 / 0.06), transparent 70%),
-    radial-gradient(ellipse 120% 90% at 50% 50%, transparent 45%, rgb(5 3 2 / 0.7) 100%);
+    radial-gradient(
+      ellipse 55% 45% at 50% 50%,
+      rgb(224 163 60 / 0.06),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 120% 90% at 50% 50%,
+      transparent 45%,
+      rgb(5 3 2 / 0.7) 100%
+    );
 }
 
 .dig-toward {
@@ -1639,4 +1652,74 @@
 [data-pm-selecting] .pm-thread * {
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* The factory map (src/components/factory). The soil is the tour's; the sky is the page ground. */
+.factory-world {
+  background-color: #110603;
+  background-image:
+    linear-gradient(var(--cream) 210px, transparent 210px),
+    url("/tour/soil.webp");
+  background-size:
+    auto,
+    512px 512px;
+}
+/* Underground the plates are always the dark theme's card, whatever the page's theme. */
+.factory-plate {
+  border-color: #55402f;
+  background: #20150f;
+  color: #f5ede4;
+}
+.factory-plate[data-over] {
+  border-color: #f0a04b;
+  box-shadow: 0 0 0 1px #f0a04b;
+}
+.factory-sub,
+.factory-hint {
+  color: #c4b3a3;
+}
+.factory-hint {
+  background: rgb(17 6 3 / 0.7);
+}
+@keyframes factoryWalk {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}
+@keyframes factorySway {
+  from {
+    transform: rotate(-10deg);
+  }
+  to {
+    transform: rotate(11deg);
+  }
+}
+.factory-ant {
+  animation: factoryWalk linear infinite;
+}
+.factory-blade {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  transform-origin: 50% 100%;
+  animation: factorySway 2.4s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .factory-ant,
+  .factory-blade {
+    animation: none;
+  }
+  @keyframes factoryWalk {
+    from,
+    to {
+      offset-distance: 50%;
+    }
+  }
+  @keyframes factorySway {
+    from,
+    to {
+      transform: none;
+    }
+  }
 }

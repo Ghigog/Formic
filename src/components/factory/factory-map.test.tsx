@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { FactoryMap } from "./factory-map";
+import { PROJECT_COLOURS } from "@/lib/factory/colours";
+import { FactoryPage } from "./factory-page";
+import { defaultFactory, factoryProgress } from "@/lib/domain/factory";
+import type { FactoryView } from "@/lib/factory/view";
+
+const projects = [
+  { id: "p1", name: "Shop", level: 31 },
+  { id: "p2", name: "Blog", level: 30 },
+  { id: "p3", name: "Docs", level: 44 },
+];
+const agents: FactoryView["agents"] = [
+  { id: "opus", name: "Planner", provider: "anthropic", model: "claude-opus" },
+];
+
+function view(over: Partial<FactoryView> = {}): FactoryView {
+  return {
+    progress: factoryProgress(projects.map((p) => p.level)),
+    saved: false,
+    factory: defaultFactory(
+      projects,
+      Object.fromEntries(projects.map((p) => [p.id, { backlog: "opus" }])),
+    ),
+    projects,
+    agents,
+    load: {
+      p1: { backlog: { cards: 2, points: 5 } },
+      p2: { backlog: { cards: 2, points: 3 } },
+    },
+    ...over,
+  };
+}
+
+describe("FactoryMap", () => {
+  it("shows every colony, pile and building by name", () => {
+    render(<FactoryMap view={view()} />);
+    for (const p of projects)
+      expect(
+        screen.getByRole("group", { name: `Colony: ${p.name}` }),
+      ).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Nutrients: Planner" }),
+    ).toHaveTextContent("claude-opus");
+    expect(screen.getByRole("group", { name: /^Product/ })).toBeInTheDocument();
+  });
+
+  it("says how full a building is across the projects that supply it", () => {
+    render(<FactoryMap view={view()} />);
+    expect(
+      screen.getByRole("group", { name: "Product, 4 of 3 cards" }),
+    ).toHaveTextContent("4 / 3 cards");
+  });
+
+  it("marks only the building that holds more than it has room for", () => {
+    render(<FactoryMap view={view()} />);
+    expect(screen.getByRole("group", { name: /^Product/ })).toHaveAttribute(
+      "data-over",
+      "true",
+    );
+    expect(screen.getByRole("group", { name: /^Coders/ })).not.toHaveAttribute(
+      "data-over",
+    );
+  });
+
+  it("draws every trail and walks each project's ants along its own", () => {
+    const v = view();
+    const { container } = render(<FactoryMap view={v} />);
+    expect(container.querySelectorAll("[data-trail]")).toHaveLength(
+      v.factory.trails.length,
+    );
+    const fetch = v.factory.trails.find((t) => t.from === "colony-p2")!;
+    const ants = container.querySelectorAll(`[data-ant="${fetch.id}"]`);
+    expect(ants).toHaveLength(1);
+    expect(ants[0]!.querySelector("ellipse")!.closest("g")).toHaveAttribute(
+      "fill",
+      PROJECT_COLOURS[1],
+    );
+  });
+
+  it("gives an ant a white ball only on the way from a pile", () => {
+    const v = view();
+    const { container } = render(<FactoryMap view={v} />);
+    const supply = v.factory.trails.find((t) => t.from === "pile-opus")!;
+    const fetch = v.factory.trails.find((t) => t.to === "pile-opus")!;
+    expect(
+      container.querySelector(`[data-ant="${supply.id}"] [data-nutrient]`),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(`[data-ant="${fetch.id}"] [data-nutrient]`),
+    ).toBeNull();
+  });
+
+  it("moves when the ground is dragged, and never past its top-left corner", () => {
+    render(<FactoryMap view={view()} />);
+    const world = screen.getByTestId("factory-world");
+    Object.defineProperty(world.parentElement!, "clientWidth", { value: 400 });
+    Object.defineProperty(world.parentElement!, "clientHeight", { value: 300 });
+    fireEvent.pointerDown(world, { clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(world, { clientX: 120, clientY: 150 });
+    expect(world.style.transform).toBe("translate(-80px, -50px)");
+    fireEvent.pointerMove(world, { clientX: 900, clientY: 900 });
+    expect(world.style.transform).toBe("translate(0px, 0px)");
+    fireEvent.pointerUp(world);
+    fireEvent.pointerMove(world, { clientX: 0, clientY: 0 });
+    expect(world.style.transform).toBe("translate(0px, 0px)");
+  });
+});
+
+describe("FactoryPage", () => {
+  const account = {
+    login: "me",
+    name: "Me",
+    avatarUrl: null,
+    signedIn: false,
+    email: null,
+    github: null,
+    gitlab: null,
+  } as never;
+
+  it("shows the map once three projects are at level 30", () => {
+    render(<FactoryPage account={account} view={view()} />);
+    expect(screen.getByTestId("factory-world")).toBeInTheDocument();
+  });
+
+  it("says how far there is to go while it is locked, and draws no map", () => {
+    const locked = projects.map((p, i) => ({ ...p, level: i === 0 ? 30 : 12 }));
+    render(
+      <FactoryPage
+        account={account}
+        view={view({
+          projects: locked,
+          progress: factoryProgress(locked.map((p) => p.level)),
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /opens when 3 of your projects reach Lv 30\. 1 of 3 are there/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Blog · Lv 12")).toBeInTheDocument();
+    expect(screen.queryByTestId("factory-world")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Back to the boards" }),
+    ).toHaveAttribute("href", "/");
+  });
+});
