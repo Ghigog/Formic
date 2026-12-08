@@ -204,12 +204,22 @@ export function FactoryMap({
         aria: `Nutrients: ${a?.name ?? "agent"}`,
       };
     }
+    const kind = BUILDINGS[n.type];
+    // A building with no column has nothing to count: say what it is instead.
+    if (kind.column === null) {
+      const sub = kind.ants ? "Factory only" : "No ants needed";
+      return {
+        name: kind.label,
+        sub,
+        aria: `${kind.label}, ${sub.toLowerCase()}`,
+      };
+    }
     const u = usage(factory, n, load);
     const unit = u.unit === "points" ? "pts" : "cards";
     return {
-      name: BUILDINGS[n.type].label,
+      name: kind.label,
       sub: `${u.used} / ${u.capacity} ${unit}`,
-      aria: `${BUILDINGS[n.type].label}, ${u.used} of ${u.capacity} ${unit}`,
+      aria: `${kind.label}, ${u.used} of ${u.capacity} ${unit}`,
       over: u.used > u.capacity,
     };
   };

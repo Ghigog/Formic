@@ -61,9 +61,27 @@ describe("moving things", () => {
 });
 
 describe("building and demolishing", () => {
-  it("offers nothing while one of each building stands", () => {
-    expect(buildable(factory)).toEqual([]);
+  it("offers the buildings not yet standing, and never a second of one that is", () => {
+    expect(buildable(factory)).toEqual([
+      "stakeholder",
+      "design",
+      "qa",
+      "evaluation",
+      "summary",
+      "gate",
+      "ship",
+      "playtest",
+    ]);
     expect(build(factory, "coders")).toBe(factory);
+    const withQa = build(factory, "qa");
+    expect(node(withQa, "qa")).toMatchObject({
+      kind: "building",
+      type: "qa",
+      capacity: 13,
+      prompt: null,
+    });
+    expect(buildable(withQa)).not.toContain("qa");
+    expect(valid(withQa)).toBe(true);
   });
 
   it("takes a building down with every trail that touched it", () => {
@@ -74,7 +92,7 @@ describe("building and demolishing", () => {
     ).toBe(false);
     expect(without.trails.length).toBe(factory.trails.length - 4);
     expect(valid(without)).toBe(true);
-    expect(buildable(without)).toEqual(["coders"]);
+    expect(buildable(without)[0]).toBe("coders");
   });
 
   it("never takes down a colony or a pile", () => {

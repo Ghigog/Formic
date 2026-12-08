@@ -1,4 +1,5 @@
 import type { BuildingType } from "@/lib/domain/factory";
+import { MORE_ART } from "./art-more";
 
 /**
  * The buildings, drawn isometric in two browns: tops bright, walls dark with
@@ -215,7 +216,7 @@ function ball(x: number, y: number, z: number): Shape[] {
   ];
 }
 
-const DRAW: Record<ArtKind, () => Shape[]> = {
+const DRAW: Partial<Record<ArtKind, () => Shape[]>> = {
   // A square spike on steps: the obelisk.
   product: () => [
     ...pad(),
@@ -362,11 +363,37 @@ const DRAW: Record<ArtKind, () => Shape[]> = {
   ],
 };
 
+/** A crane over a crate: the tower, the jib, the hook. Ship is the one drawn here by hand. */
+const ship = (): Shape[] => [
+  ...pad(),
+  ...block(8, 20, 3, 14, 14, 4),
+  ...block(12, 24, 7, 6, 6, 44),
+  ...speckLeft(30, [13, 15], 18),
+  ...speckLeft(30, [13, 15], 30),
+  ...speckLeft(30, [13, 15], 42),
+  ...block(6, 25, 51, 46, 4, 3),
+  ...block(4, 23, 49, 8, 8, 5, { top: DARK }),
+  line([at(44, 27, 51), at(44, 27, 24)]),
+  ...block(37, 20, 12, 14, 14, 12),
+  ...speckLeft(34, [40, 44, 48], 18),
+  ...speckRight(51, [23, 27, 31], 18),
+  ...block(36, 44, 3, 8, 6, 4),
+  ...block(46, 42, 3, 6, 6, 3),
+  ...dots([at(15, 27, 56)], 1.6),
+];
+
 const drawn = new Map<ArtKind, Shape[]>();
 
 /** The shapes that draw a building, back to front. */
 export function artFor(kind: ArtKind): Shape[] {
   let shapes = drawn.get(kind);
-  if (!shapes) drawn.set(kind, (shapes = DRAW[kind]()));
+  if (!shapes) {
+    shapes =
+      DRAW[kind]?.() ??
+      (kind === "ship"
+        ? ship()
+        : [...pad(), ...MORE_ART[kind as keyof typeof MORE_ART]]);
+    drawn.set(kind, shapes);
+  }
   return shapes;
 }

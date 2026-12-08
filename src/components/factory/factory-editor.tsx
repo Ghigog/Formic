@@ -20,6 +20,7 @@ import {
   freshTrailId,
   tune,
 } from "@/lib/factory/edit";
+import { BUILDING_BRIEFS, BUILDING_NOTES } from "@/lib/factory/briefs";
 import type { FactoryView } from "@/lib/factory/view";
 import { FactoryMap } from "./factory-map";
 
@@ -132,11 +133,23 @@ export function FactoryEditor({ view }: { view: FactoryView }) {
           </div>
 
           {node.kind === "building" && (
-            <BuildingSettings
-              key={node.id}
-              building={node}
-              onTune={(patch) => change(tune(factory, node.id, patch))}
-            />
+            <>
+              {(BUILDING_NOTES[node.type] ||
+                BUILDINGS[node.type].column === null) && (
+                <p className="text-muted text-[13px] leading-5">
+                  {BUILDING_NOTES[node.type]}{" "}
+                  {BUILDINGS[node.type].column === null &&
+                    "It stands on the map only: no board work runs through it yet."}
+                </p>
+              )}
+              {BUILDINGS[node.type].ants && (
+                <BuildingSettings
+                  key={node.id}
+                  building={node}
+                  onTune={(patch) => change(tune(factory, node.id, patch))}
+                />
+              )}
+            </>
           )}
           {node.kind === "colony" && (
             <p className="text-muted text-[13px] leading-5">
@@ -221,7 +234,10 @@ function BuildingSettings({
         <span className={caption}>Prompt</span>
         <textarea
           className={`${field} h-32 py-2 leading-5 max-md:h-32`}
-          placeholder="Formic's own brief for this stage"
+          placeholder={
+            BUILDING_BRIEFS[building.type] ??
+            "Formic's own brief for this stage"
+          }
           defaultValue={building.prompt ?? ""}
           onBlur={(e) => onTune({ prompt: e.target.value })}
         />

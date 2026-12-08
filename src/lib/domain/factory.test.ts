@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BUILDINGS,
   BUILDING_TYPES,
+  STARTING_BUILDINGS,
   connect,
   defaultFactory,
   factoryProgress,
@@ -78,7 +79,7 @@ describe("the default factory", () => {
   });
 
   it("makes each project's ants carry its column's agent to that column's building", () => {
-    for (const type of BUILDING_TYPES) {
+    for (const type of STARTING_BUILDINGS) {
       const want = [
         {
           projectId: "p1",
@@ -170,6 +171,79 @@ describe("trails", () => {
     expect(suppliers(cut, "product")).toEqual([
       { projectId: "p1", presetId: "opus" },
     ]);
+  });
+});
+
+describe("the buildings only the factory has", () => {
+  const withKind = (type: (typeof BUILDING_TYPES)[number]) => ({
+    ...two,
+    nodes: [
+      ...two.nodes,
+      {
+        id: type,
+        kind: "building" as const,
+        type,
+        capacity: 1,
+        scouts: 1,
+        prompt: null,
+        overrideMinutes: null,
+        overrideAttempts: null,
+        x: 900,
+        y: 600,
+      },
+    ],
+  });
+
+  it("are eight, beside the four a new map starts with", () => {
+    expect(STARTING_BUILDINGS).toEqual([
+      "product",
+      "architect",
+      "coders",
+      "reviewer",
+    ]);
+    expect(BUILDING_TYPES.filter((t) => BUILDINGS[t].column === null)).toEqual([
+      "stakeholder",
+      "design",
+      "qa",
+      "evaluation",
+      "summary",
+      "gate",
+      "ship",
+      "playtest",
+    ]);
+    expect(
+      two.nodes.filter((n) => n.kind === "building").map((n) => n.id),
+    ).toEqual(STARTING_BUILDINGS);
+  });
+
+  it("take a model like any other when an agent works in them", () => {
+    const qa = connect(withKind("qa"), "pile-haiku", "qa", "q");
+    expect(suppliers(qa, "qa")).toEqual([
+      { projectId: "p1", presetId: "haiku" },
+    ]);
+    expect(problems(qa)).toEqual([]);
+    expect(factorySchema.safeParse(qa).success).toBe(true);
+  });
+
+  it("take none when they are machines, and still pass work along", () => {
+    for (const type of ["gate", "ship", "playtest"] as const) {
+      const map = withKind(type);
+      const node = (id: string) => map.nodes.find((n) => n.id === id);
+      expect(trailKind(node("pile-opus"), node(type))).toBeNull();
+      expect(connect(map, "pile-opus", type, "x")).toBe(map);
+      expect(trailKind(node("reviewer"), node(type))).toBe("pass");
+    }
+  });
+
+  it("do no column's work, and count none", () => {
+    const qa = connect(withKind("qa"), "pile-haiku", "qa", "q");
+    expect(stageOf(qa, "p1", "in_review")).toMatchObject({
+      building: { id: "reviewer" },
+    });
+    const building = qa.nodes.find((n) => n.id === "qa") as never;
+    expect(
+      usage(qa, building, { p1: { in_review: { cards: 4, points: 9 } } }),
+    ).toMatchObject({ used: 0 });
   });
 });
 

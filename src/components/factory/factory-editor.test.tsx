@@ -194,7 +194,11 @@ describe("FactoryEditor", () => {
 
   it("takes a building down and offers to build it again", async () => {
     render(<FactoryEditor view={view} />);
-    expect(screen.queryByLabelText("Build")).toBeNull();
+    expect(
+      within(screen.getByLabelText("Build")).queryByRole("option", {
+        name: "Reviewers",
+      }),
+    ).toBeNull();
     open("Reviewers");
     fireEvent.click(
       panel("Reviewers").getByRole("button", { name: "Take down Reviewers" }),
@@ -209,6 +213,56 @@ describe("FactoryEditor", () => {
     expect(last().nodes.some((n) => n.id === "reviewer")).toBe(true);
     expect(
       screen.getByRole("complementary", { name: "Reviewers" }),
+    ).toBeInTheDocument();
+  });
+
+  it("builds a factory-only building with Formic's brief on offer, and says no board work runs through it yet", async () => {
+    render(<FactoryEditor view={view} />);
+    fireEvent.change(screen.getByLabelText("Build"), {
+      target: { value: "qa" },
+    });
+    await settle();
+    expect(last().nodes.find((n) => n.id === "qa")).toMatchObject({
+      type: "qa",
+      prompt: null,
+    });
+    expect(
+      screen.getByRole("group", { name: "QA, factory only" }),
+    ).toBeInTheDocument();
+    const qa = panel("QA");
+    expect(
+      qa.getByText(/no board work runs through it yet/),
+    ).toBeInTheDocument();
+    expect(
+      (qa.getByLabelText("Prompt") as HTMLTextAreaElement).placeholder,
+    ).toMatch(/^You are the QA Agent\./);
+    expect(qa.queryByLabelText("Minutes")).toBeNull();
+    expect(
+      within(qa.getByLabelText("Lay a trail to")).getByRole("option", {
+        name: "Worker",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("gives a machine no prompt, no capacity and no pile to be fed from", async () => {
+    render(<FactoryEditor view={view} />);
+    fireEvent.change(screen.getByLabelText("Build"), {
+      target: { value: "ship" },
+    });
+    await settle();
+    expect(
+      screen.getByRole("group", { name: "Ship, no ants needed" }),
+    ).toBeInTheDocument();
+    const ship = panel("Ship");
+    expect(
+      ship.getByText(/It is code, so it has no prompt/),
+    ).toBeInTheDocument();
+    expect(ship.queryByLabelText("Prompt")).toBeNull();
+    expect(ship.queryByLabelText(/Capacity/)).toBeNull();
+    const choice = ship.getByLabelText("Lay a trail to");
+    expect(within(choice).queryByRole("option", { name: "Worker" })).toBeNull();
+    expect(
+      within(choice).getByRole("option", { name: "Reviewers" }),
     ).toBeInTheDocument();
   });
 

@@ -30,34 +30,107 @@ export function factoryUnlocked(levels: readonly number[]): boolean {
   return factoryProgress(levels).unlocked;
 }
 
-/** The pre-fab buildings, and the board column each one stands for. */
+interface BuildingKind {
+  label: string;
+  /** The board column whose work it does. Null for a building only the factory has. */
+  column: ColumnId | null;
+  unit: "cards" | "points";
+  capacity: number;
+  /** False for a machine: it runs on no model, so no pile supplies it and it has no prompt. */
+  ants: boolean;
+}
+
+/**
+ * Every kind of building. The first four stand for a board column and are
+ * what a new map starts with; the rest exist only in the factory.
+ */
 export const BUILDINGS = {
-  product: { label: "Product", column: "backlog", unit: "cards", capacity: 3 },
-  architect: { label: "Architect", column: "todo", unit: "cards", capacity: 2 },
+  product: {
+    label: "Product",
+    column: "backlog",
+    unit: "cards",
+    capacity: 3,
+    ants: true,
+  },
+  architect: {
+    label: "Architect",
+    column: "todo",
+    unit: "cards",
+    capacity: 2,
+    ants: true,
+  },
   coders: {
     label: "Coders",
     column: "in_progress",
     unit: "points",
     capacity: 13,
+    ants: true,
   },
   reviewer: {
     label: "Reviewers",
     column: "in_review",
     unit: "points",
     capacity: 13,
+    ants: true,
   },
-} as const satisfies Record<
-  string,
-  {
-    label: string;
-    column: ColumnId;
-    unit: "cards" | "points";
-    capacity: number;
-  }
->;
+  stakeholder: {
+    label: "Stakeholder",
+    column: null,
+    unit: "cards",
+    capacity: 3,
+    ants: true,
+  },
+  design: {
+    label: "Design",
+    column: null,
+    unit: "cards",
+    capacity: 2,
+    ants: true,
+  },
+  qa: { label: "QA", column: null, unit: "points", capacity: 13, ants: true },
+  evaluation: {
+    label: "Evaluation",
+    column: null,
+    unit: "cards",
+    capacity: 2,
+    ants: true,
+  },
+  summary: {
+    label: "Summary",
+    column: null,
+    unit: "cards",
+    capacity: 1,
+    ants: true,
+  },
+  gate: {
+    label: "Approve gate",
+    column: null,
+    unit: "cards",
+    capacity: 1,
+    ants: false,
+  },
+  ship: {
+    label: "Ship",
+    column: null,
+    unit: "cards",
+    capacity: 1,
+    ants: false,
+  },
+  playtest: {
+    label: "Playtest",
+    column: null,
+    unit: "cards",
+    capacity: 1,
+    ants: false,
+  },
+} as const satisfies Record<string, BuildingKind>;
 
 export type BuildingType = keyof typeof BUILDINGS;
 export const BUILDING_TYPES = Object.keys(BUILDINGS) as BuildingType[];
+/** The buildings a map never saved starts with: one per board column that has an agent. */
+export const STARTING_BUILDINGS = BUILDING_TYPES.filter(
+  (t) => BUILDINGS[t].column !== null,
+);
 
 export const MAX_CAPACITY = 40;
 export const MAX_SCOUTS = 4;
@@ -124,7 +197,9 @@ export function trailKind(
 ): TrailKind | null {
   if (!from || !to || from.id === to.id) return null;
   if (from.kind === "colony" && to.kind === "pile") return "fetch";
-  if (from.kind === "pile" && to.kind === "building") return "supply";
+  // A machine runs on no model: nothing is carried to it.
+  if (from.kind === "pile" && to.kind === "building")
+    return BUILDINGS[to.type].ants ? "supply" : null;
   if (from.kind === "building" && to.kind === "building") return "pass";
   return null;
 }
@@ -350,10 +425,13 @@ export function usage(
   load: Load,
 ): { used: number; capacity: number; unit: "cards" | "points" } {
   const { column, unit } = BUILDINGS[building.type];
-  const used = suppliers(factory, building.id).reduce(
-    (sum, s) => sum + (load[s.projectId]?.[column]?.[unit] ?? 0),
-    0,
-  );
+  // A building with no column has no board work to count yet.
+  const used = column
+    ? suppliers(factory, building.id).reduce(
+        (sum, s) => sum + (load[s.projectId]?.[column]?.[unit] ?? 0),
+        0,
+      )
+    : 0;
   return { used, capacity: building.capacity, unit };
 }
 
@@ -387,7 +465,7 @@ export function defaultFactory(
     });
   };
 
-  BUILDING_TYPES.forEach((type, i) => {
+  STARTING_BUILDINGS.forEach((type, i) => {
     nodes.push({
       id: type,
       kind: "building",
@@ -400,7 +478,7 @@ export function defaultFactory(
       x: GRID.left + GRID.column * (i + 1),
       y: GRID.soil,
     });
-    if (i > 0) trail(BUILDING_TYPES[i - 1]!, type);
+    if (i > 0) trail(STARTING_BUILDINGS[i - 1]!, type);
   });
 
   const piles = new Map<string, string>();
@@ -413,8 +491,8 @@ export function defaultFactory(
       x: GRID.left,
       y: GRID.soil + GRID.row * row,
     });
-    for (const type of BUILDING_TYPES) {
-      const presetId = agents[project.id]?.[BUILDINGS[type].column];
+    for (const type of STARTING_BUILDINGS) {
+      const presetId = agents[project.id]?.[BUILDINGS[type].column!];
       if (!presetId) continue;
       let pile = piles.get(presetId);
       if (!pile) {

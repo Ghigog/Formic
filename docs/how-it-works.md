@@ -145,6 +145,12 @@ Once you save a map, it decides for every project on it:
   says so on the card, and starts when room frees on any of those boards.
   Each board's own colony slots still apply.
 
+Eight more buildings can be built on the map: Stakeholder, Design, QA,
+Evaluation, Summary, and three machines that take no model (Approve gate,
+Ship, Playtest). They have no board column and **no work runs through them
+yet**; the board is unchanged by them. QA and Evaluation carry Formic's own
+briefs (`src/lib/factory/briefs.ts`).
+
 Rules live in `src/lib/domain/factory.ts`; the engine reads them through
 `src/lib/factory/stage.ts`.
 
