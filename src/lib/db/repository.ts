@@ -1,3 +1,4 @@
+import type { Factory } from "@/lib/domain/factory";
 import "server-only";
 
 import type {
@@ -1371,6 +1372,13 @@ export interface AgentRepository {
   ): Promise<void>;
 }
 
+/** A person's factory map. */
+export interface FactoryRepository {
+  /** The map as it was last saved, or null when they have never saved one. */
+  factory(ownerId: string): Promise<Factory | null>;
+  saveFactory(ownerId: string, factory: Factory): Promise<void>;
+}
+
 /** Conversations: the assistant and card chat. */
 export interface ConversationRepository {
   /** One page of the assistant conversation, oldest first: the newest by default, or the ones before a message id. */
@@ -1546,6 +1554,7 @@ export interface Repository
     TicketRepository,
     RunRepository,
     AgentRepository,
+    FactoryRepository,
     ConversationRepository,
     PlaytestRepository,
     AuditRepository,

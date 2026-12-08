@@ -170,6 +170,7 @@ model User {
   opens             ProjectOpen[]
   memberAgents      MemberAgent[]
   pushSubscriptions PushSubscription[]
+  factory           Factory?
   accessTokens      AccessToken[]
   playtests         PlaytestSession[]
 
@@ -1134,4 +1135,15 @@ model LoginToken {
   @@index([email, createdAt])
   @@index([ip, createdAt])
   @@map("login_token")
+}
+
+/// One person's factory: the map of their projects, agents and buildings
+/// (src/lib/domain/factory.ts). Kept whole, since it is read and saved whole.
+model Factory {
+  ownerId   String   @id
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  layout    Json
+  updatedAt DateTime @updatedAt
+
+  @@map("factory")
 }

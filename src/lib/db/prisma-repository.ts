@@ -1,5 +1,6 @@
 import "server-only";
 
+import { factorySchema, type Factory } from "@/lib/domain/factory";
 import { normalizeRepo } from "@/lib/secrets/repo";
 import { isProviderId } from "@/lib/llm/providers";
 import { PRUNABLE_EVENT_TYPES } from "@/lib/domain/events";
@@ -2526,6 +2527,17 @@ export class PrismaRepository implements Repository {
       create: { projectId, column, presetId },
       update: { presetId },
     });
+  }
+
+  async factory(ownerId: string): Promise<Factory | null> {
+    const row = await prisma().factory.findUnique({ where: { ownerId }, select: { layout: true } });
+    // A layout from an older shape reads as none, and the default is drawn again.
+    const parsed = row ? factorySchema.safeParse(row.layout) : null;
+    return parsed?.success ? parsed.data : null;
+  }
+
+  async saveFactory(ownerId: string, factory: Factory): Promise<void> {
+    await prisma().factory.upsert({ where: { ownerId }, create: { ownerId, layout: factory }, update: { layout: factory } });
   }
 
   async assistantAgent(projectId: string): Promise<string | null> {
