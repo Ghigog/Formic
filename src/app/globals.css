@@ -1674,6 +1674,15 @@
   border-color: #f0a04b;
   box-shadow: 0 0 0 1px #f0a04b;
 }
+.factory-plate[data-selected],
+[data-node][data-selected] {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+.factory-handle {
+  border: 2px solid #5c4030;
+  background: #ffffff;
+}
 .factory-sub,
 .factory-hint {
   color: #c4b3a3;

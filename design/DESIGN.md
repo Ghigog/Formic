@@ -385,6 +385,11 @@ plate (name, then one mono line) under an isometric drawing in two browns
 (`src/lib/factory/art.ts`). Trails are dotted white; each project's ants walk its trails in its
 own colour, carrying a white ball away from a pile. A building over its capacity gets an orange
 border. Under reduced motion the ants stand still on their trails.
+Editing: drag a plate to move it (piles stay in the sky, the rest in the soil); drag the white
+dot on its right edge onto another plate to lay a trail; press a plate to open its panel (320px
+on the right, a bottom sheet up to 60dvh on phones) with a building's capacity, scouts, prompt
+and limit override, its trails, and "Take down". The map saves itself 600ms after the last
+change and says so in a status chip top left, beside "Build…" when a building is missing.
 
 **Settings.** Page at `/settings`, a single column of cards (`bg-card`, 1px border, 12px radius,
 16px padding), each with an 11px upper-case label title: GitHub, Auto-merge, Auto-escalation,

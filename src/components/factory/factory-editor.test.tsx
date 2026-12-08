@@ -1,0 +1,239 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { FactoryEditor } from "./factory-editor";
+import {
+  defaultFactory,
+  factoryProgress,
+  suppliers,
+  type Factory,
+} from "@/lib/domain/factory";
+import type { FactoryView } from "@/lib/factory/view";
+
+const projects = [
+  { id: "p1", name: "Shop", level: 31 },
+  { id: "p2", name: "Blog", level: 30 },
+  { id: "p3", name: "Docs", level: 44 },
+];
+const view: FactoryView = {
+  progress: factoryProgress([31, 30, 44]),
+  saved: false,
+  factory: defaultFactory(projects, {
+    p1: { backlog: "opus", in_progress: "haiku" },
+    p2: { backlog: "opus", in_progress: "haiku" },
+    p3: { backlog: "opus" },
+  }),
+  projects,
+  agents: [
+    {
+      id: "opus",
+      name: "Planner",
+      provider: "anthropic",
+      model: "claude-opus",
+    },
+    {
+      id: "haiku",
+      name: "Worker",
+      provider: "anthropic",
+      model: "claude-haiku",
+    },
+  ],
+  load: {},
+};
+
+let saves: Factory[];
+let reply: () => Response;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  saves = [];
+  reply = () => Response.json({ ok: true });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      saves.push(JSON.parse(String(init.body)) as Factory);
+      return reply();
+    }),
+  );
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** Lets the pause before a save pass, and the save finish. */
+const settle = () => act(() => vi.advanceTimersByTimeAsync(700));
+const last = () => saves[saves.length - 1]!;
+const open = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name: `Open ${name}` }));
+const panel = (name: string) =>
+  within(screen.getByRole("complementary", { name }));
+const world = () => screen.getByTestId("factory-world");
+const plate = (id: string) => world().querySelector(`[data-node="${id}"]`)!;
+
+describe("FactoryEditor", () => {
+  it("saves nothing until something changes", async () => {
+    render(<FactoryEditor view={view} />);
+    open("Coders");
+    await settle();
+    expect(saves).toEqual([]);
+  });
+
+  it("moves a dragged building, lets go of it, saves once, and does not open it", async () => {
+    render(<FactoryEditor view={view} />);
+    const coders = view.factory.nodes.find((n) => n.id === "coders")!;
+    fireEvent.pointerDown(plate("coders"), {
+      clientX: coders.x + 10,
+      clientY: coders.y + 10,
+    });
+    fireEvent.pointerMove(world(), {
+      clientX: coders.x + 60,
+      clientY: coders.y + 110,
+    });
+    fireEvent.pointerMove(world(), {
+      clientX: coders.x + 110,
+      clientY: coders.y + 210,
+    });
+    fireEvent.pointerUp(plate("coders"));
+    fireEvent.click(screen.getByRole("button", { name: "Open Coders" }));
+    fireEvent.pointerMove(world(), { clientX: 0, clientY: 0 });
+    await settle();
+    expect(saves).toHaveLength(1);
+    expect(last().nodes.find((n) => n.id === "coders")).toMatchObject({
+      x: coders.x + 100,
+      y: coders.y + 200,
+    });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+  });
+
+  it("opens a plate that was pressed without moving", () => {
+    render(<FactoryEditor view={view} />);
+    fireEvent.pointerDown(plate("coders"), { clientX: 5, clientY: 5 });
+    fireEvent.pointerUp(plate("coders"));
+    expect(
+      screen.getByRole("complementary", { name: "Coders" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lays a trail when a plate's white dot is dragged onto another", async () => {
+    render(<FactoryEditor view={view} />);
+    fireEvent.pointerDown(
+      world().querySelector('[data-handle="pile-haiku"]')!,
+      { clientX: 0, clientY: 0 },
+    );
+    fireEvent.pointerMove(world(), { clientX: 300, clientY: 300 });
+    expect(world().querySelector("[data-linking]")).not.toBeNull();
+    fireEvent.pointerUp(plate("reviewer"));
+    await settle();
+    expect(world().querySelector("[data-linking]")).toBeNull();
+    expect(suppliers(last(), "reviewer").map((s) => s.projectId)).toEqual([
+      "p1",
+      "p2",
+    ]);
+  });
+
+  it("changes a building's capacity, scouts, prompt and limit override", async () => {
+    render(<FactoryEditor view={view} />);
+    open("Coders");
+    const coders = panel("Coders");
+    fireEvent.change(coders.getByLabelText("Capacity (points)"), {
+      target: { value: "21" },
+    });
+    fireEvent.change(coders.getByLabelText("Scouts"), {
+      target: { value: "2" },
+    });
+    fireEvent.blur(coders.getByLabelText("Prompt"), {
+      target: { value: "Small commits." },
+    });
+    fireEvent.change(coders.getByLabelText("Minutes"), {
+      target: { value: "90" },
+    });
+    await settle();
+    expect(last().nodes.find((n) => n.id === "coders")).toMatchObject({
+      capacity: 21,
+      scouts: 2,
+      prompt: "Small commits.",
+      overrideMinutes: 90,
+      overrideAttempts: null,
+    });
+    expect(
+      screen.getByRole("group", { name: "Coders, 0 of 21 pts" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lets one project stop carrying to a building, and removes a trail", async () => {
+    render(<FactoryEditor view={view} />);
+    open("Coders");
+    fireEvent.click(panel("Coders").getByLabelText("Blog carries"));
+    await settle();
+    expect(suppliers(last(), "coders").map((s) => s.projectId)).toEqual(["p1"]);
+    fireEvent.click(
+      panel("Coders").getByRole("button", { name: "Remove trail from worker" }),
+    );
+    await settle();
+    expect(suppliers(last(), "coders")).toEqual([]);
+  });
+
+  it("lays a trail from the panel, only to things this one can join", async () => {
+    render(<FactoryEditor view={view} />);
+    open("Docs");
+    const choice = panel("Docs").getByLabelText("Lay a trail to");
+    expect(within(choice).queryByRole("option", { name: "Coders" })).toBeNull();
+    expect(
+      within(choice).queryByRole("option", { name: "Planner" }),
+    ).toBeNull();
+    fireEvent.change(choice, { target: { value: "pile-haiku" } });
+    fireEvent.click(panel("Docs").getByRole("button", { name: "Lay" }));
+    await settle();
+    expect(
+      last().trails.some(
+        (t) => t.from === "colony-p3" && t.to === "pile-haiku",
+      ),
+    ).toBe(true);
+  });
+
+  it("takes a building down and offers to build it again", async () => {
+    render(<FactoryEditor view={view} />);
+    expect(screen.queryByLabelText("Build")).toBeNull();
+    open("Reviewers");
+    fireEvent.click(
+      panel("Reviewers").getByRole("button", { name: "Take down Reviewers" }),
+    );
+    await settle();
+    expect(last().nodes.some((n) => n.id === "reviewer")).toBe(false);
+    expect(screen.queryByRole("complementary")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Build"), {
+      target: { value: "reviewer" },
+    });
+    await settle();
+    expect(last().nodes.some((n) => n.id === "reviewer")).toBe(true);
+    expect(
+      screen.getByRole("complementary", { name: "Reviewers" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no way to take down a colony or a pile", () => {
+    render(<FactoryEditor view={view} />);
+    open("Shop");
+    expect(
+      panel("Shop").queryByRole("button", { name: /Take down/ }),
+    ).toBeNull();
+  });
+
+  it("says why when the map could not be saved", async () => {
+    reply = () =>
+      Response.json(
+        { error: "The factory opens when 3 projects reach Lv 30." },
+        { status: 403 },
+      );
+    render(<FactoryEditor view={view} />);
+    open("Coders");
+    fireEvent.change(panel("Coders").getByLabelText("Scouts"), {
+      target: { value: "3" },
+    });
+    await settle();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The factory opens when 3 projects reach Lv 30.",
+    );
+  });
+});

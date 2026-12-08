@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AccountMenu, type Account } from "@/components/board/account-menu";
-import { FactoryMap } from "./factory-map";
+import { FactoryEditor } from "./factory-editor";
 import type { FactoryView } from "@/lib/factory/view";
 
 /** The factory: the map once it is unlocked, and until then how far there is to go. */
@@ -42,7 +42,7 @@ export function FactoryPage({
         <AccountMenu account={account} />
       </header>
       {progress.unlocked ? (
-        <FactoryMap view={view} />
+        <FactoryEditor view={view} />
       ) : (
         <main className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
           <h2 className="font-serif text-[22px] font-semibold">

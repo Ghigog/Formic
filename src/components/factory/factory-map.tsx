@@ -9,10 +9,13 @@ import {
 } from "react";
 import {
   BUILDINGS,
+  connect,
+  type Factory,
   usage,
   walkers,
   type FactoryNode,
 } from "@/lib/domain/factory";
+import { freshTrailId, move } from "@/lib/factory/edit";
 import { artFor, type ArtKind } from "@/lib/factory/art";
 import { BLADE_GREENS, PROJECT_COLOURS } from "@/lib/factory/colours";
 import {
@@ -71,12 +74,49 @@ function Art({ kind }: { kind: ArtKind }) {
 }
 
 /**
- * The factory, to look at: every project's colony, every agent's pile, the
- * buildings and the trails between them, with each project's ants walking
- * its trails. Dragging the ground moves the map.
+ * The factory: every project's colony, every agent's pile, the buildings and
+ * the trails between them, with each project's ants walking its trails.
+ * Dragging the ground moves the map. Given `onChange` it can be rearranged:
+ * drag a plate to move it, drag its white dot onto another to lay a trail.
  */
-export function FactoryMap({ view }: { view: FactoryView }) {
-  const { factory, projects, agents, load } = view;
+export function FactoryMap({
+  view,
+  factory = view.factory,
+  onChange,
+  selected,
+  onSelect,
+}: {
+  view: FactoryView;
+  factory?: Factory;
+  onChange?: (next: Factory) => void;
+  selected?: string | null;
+  onSelect?: (id: string | null) => void;
+}) {
+  const { projects, agents, load } = view;
+  const drag = useRef<{
+    id: string;
+    dx: number;
+    dy: number;
+    moved: boolean;
+  } | null>(null);
+  const dragged = useRef(false);
+  const [link, setLink] = useState<{
+    from: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const world = useRef<HTMLDivElement>(null);
+  /** Where the pointer is on the map, whatever the pan. */
+  const point = (e: PointerEvent) => {
+    const r = world.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  // A finger stays captured by what it first touched; let it go so the plate under it hears the lift.
+  const release = (e: PointerEvent) => {
+    const el = e.target as Element;
+    if (el.hasPointerCapture?.(e.pointerId))
+      el.releasePointerCapture(e.pointerId);
+  };
   const size = useMemo(() => mapSize(factory), [factory]);
   const trails = useMemo(() => trailShapes(factory), [factory]);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -109,6 +149,13 @@ export function FactoryMap({ view }: { view: FactoryView }) {
     };
   };
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (link) return setLink({ ...link, ...point(e) });
+    const d = drag.current;
+    if (d && onChange) {
+      const at = point(e);
+      d.moved = true;
+      return onChange(move(factory, d.id, at.x - d.dx, at.y - d.dy));
+    }
     const g = grab.current;
     if (!g) return;
     // Never past the map's edges.
@@ -117,8 +164,18 @@ export function FactoryMap({ view }: { view: FactoryView }) {
       y: Math.min(0, Math.max(g.vh - size.height, g.py + e.clientY - g.y)),
     });
   };
-  const onUp = () => {
+  const onUp = (e: PointerEvent<HTMLDivElement>) => {
     grab.current = null;
+    if (link && onChange) {
+      const onto = (e.target as Element)
+        .closest?.("[data-node]")
+        ?.getAttribute("data-node");
+      if (onto && onto !== link.from)
+        onChange(connect(factory, link.from, onto, freshTrailId(factory)));
+    }
+    setLink(null);
+    dragged.current = drag.current?.moved ?? false;
+    drag.current = null;
   };
 
   const label = (
@@ -162,6 +219,7 @@ export function FactoryMap({ view }: { view: FactoryView }) {
   return (
     <main className="relative min-h-0 flex-1 overflow-hidden">
       <div
+        ref={world}
         data-testid="factory-world"
         className="factory-world absolute top-0 left-0 cursor-grab touch-none"
         style={{
@@ -212,6 +270,18 @@ export function FactoryMap({ view }: { view: FactoryView }) {
               />
             </g>
           ))}
+          {link &&
+            (() => {
+              const from = factory.nodes.find((n) => n.id === link.from)!;
+              return (
+                <path
+                  data-linking
+                  d={`M${from.x + PLATE.w / 2} ${from.y + PLATE.h / 2} L${link.x} ${link.y}`}
+                  stroke="#FFFFFF"
+                  strokeWidth={2}
+                />
+              );
+            })()}
         </svg>
 
         {trails.flatMap((shape) => {
@@ -252,7 +322,28 @@ export function FactoryMap({ view }: { view: FactoryView }) {
               aria-label={l.aria}
               data-node={n.id}
               data-over={l.over || undefined}
-              className={`absolute box-border flex flex-col justify-between rounded-lg border p-2.5 text-left ${
+              data-selected={selected === n.id || undefined}
+              onPointerDown={
+                onChange &&
+                ((e) => {
+                  e.stopPropagation();
+                  release(e);
+                  const at = point(e);
+                  drag.current = {
+                    id: n.id,
+                    dx: at.x - n.x,
+                    dy: at.y - n.y,
+                    moved: false,
+                  };
+                })
+              }
+              onPointerUp={
+                onSelect &&
+                (() => {
+                  if (drag.current && !drag.current.moved) onSelect(n.id);
+                })
+              }
+              className={`absolute box-border flex flex-col justify-between rounded-lg border p-2.5 text-left ${onChange ? "cursor-move touch-none" : ""} ${
                 garden
                   ? "border-line-dashed text-ink border-dashed"
                   : "factory-plate"
@@ -274,19 +365,48 @@ export function FactoryMap({ view }: { view: FactoryView }) {
                     style={{ background: l.mark }}
                   />
                 )}
-                <span className="truncate">{l.name}</span>
+                {onSelect ? (
+                  <button
+                    type="button"
+                    aria-label={`Open ${l.name}`}
+                    className="truncate text-left"
+                    onClick={() => {
+                      // The click that ends a drag is not a press.
+                      if (!dragged.current) onSelect(n.id);
+                      dragged.current = false;
+                    }}
+                  >
+                    {l.name}
+                  </button>
+                ) : (
+                  <span className="truncate">{l.name}</span>
+                )}
               </span>
               <span
                 className={`truncate font-mono text-[11px] leading-4 ${garden ? "text-muted" : "factory-sub"}`}
               >
                 {l.sub}
               </span>
+              {onChange && (
+                <span
+                  data-handle={n.id}
+                  title="Drag onto something to lay a trail"
+                  className="factory-handle absolute -right-2 top-1/2 size-4 -translate-y-1/2 cursor-crosshair rounded-full"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    release(e);
+                    setLink({ from: n.id, ...point(e) });
+                  }}
+                />
+              )}
             </div>
           );
         })}
       </div>
       <p className="pointer-events-none absolute bottom-2.5 left-3 factory-hint rounded-md px-2 py-1 text-[11px] leading-4">
-        Drag the ground to move around.
+        {onChange
+          ? "Drag the ground to move around, a plate to move it, its white dot to lay a trail."
+          : "Drag the ground to move around."}
       </p>
     </main>
   );
