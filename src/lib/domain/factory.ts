@@ -276,6 +276,41 @@ export function reconcile(
 }
 
 /**
+ * The building that does a column's work and the agent `projectId` brings
+ * to it: no building when none stands, no agent when the project has no
+ * trail to it. Null for a column no kind of building does.
+ */
+export function stageOf(
+  factory: Factory,
+  projectId: string,
+  column: ColumnId,
+): { building: Building | null; presetId: string | null } | null {
+  if (!BUILDING_TYPES.some((t) => BUILDINGS[t].column === column)) return null;
+  const building =
+    factory.nodes.find(
+      (n): n is Building =>
+        n.kind === "building" && BUILDINGS[n.type].column === column,
+    ) ?? null;
+  const supplier = building
+    ? suppliers(factory, building.id).find((s) => s.projectId === projectId)
+    : undefined;
+  return { building, presetId: supplier?.presetId ?? null };
+}
+
+/** What a ticket takes of a building counted in points: an unsized one counts as 1. */
+export function pointsOf(card: { storyPoints?: number | null }): number {
+  return Math.max(1, card.storyPoints ?? 1);
+}
+
+/**
+ * Whether a building with `used` taken has room for `need` more. A job
+ * bigger than the whole building would never start: it may when it is empty.
+ */
+export function hasRoom(capacity: number, used: number, need: number): boolean {
+  return used + need <= capacity || used === 0;
+}
+
+/**
  * The projects whose ants walk a trail: the colony's own on its way to a
  * pile, those carrying along a supply trail, and on a trail between
  * buildings, every project whose work the first building does.

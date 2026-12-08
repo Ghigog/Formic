@@ -9,10 +9,13 @@ describe("a board's load", () => {
       makeCard({ status: "running", storyPoints: 3 }),
       makeCard({ status: "review", storyPoints: 8 }),
       makeCard({ status: "draft", storyPoints: null }),
+      makeCard({ status: "queued", storyPoints: 13 }),
+      makeCard({ status: "running", storyPoints: null }),
     ]);
-    expect(load.in_progress).toEqual({ cards: 2, points: 8 });
+    // A queued ticket is not in the building yet; an unsized one counts as a point.
+    expect(load.in_progress).toEqual({ cards: 3, points: 9 });
     expect(load.in_review).toEqual({ cards: 1, points: 8 });
-    expect(load.backlog).toEqual({ cards: 1, points: 0 });
+    expect(load.backlog).toEqual({ cards: 1, points: 1 });
     expect(load.done).toBeUndefined();
   });
 

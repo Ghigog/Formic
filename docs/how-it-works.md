@@ -126,6 +126,28 @@ are encrypted at rest and never sent back to the browser.
 In local mode, a column with no agent runs Claude on the server's
 `ANTHROPIC_API_KEY`, or the mock agents without one.
 
+### The factory
+
+`/factory` (account menu) opens once three of your projects reach Lv 30. It
+draws your boards as one map: a colony per project, a pile per saved agent, a
+building per stage (Product, Architect, Coders, Reviewers) and the trails
+between them. Until you change it, nothing about your boards changes.
+
+Once you save a map, it decides for every project on it:
+
+- **Which agent runs a stage**: the pile the project's colony fetches from
+  and carries to that building. No trail to a building means no agent there,
+  whatever the board's column says.
+- **The brief**: the building's prompt when it has one, else the agent's.
+- **Coders' limits**: the building's minutes and attempts over the column's.
+- **How much is built at once**: Coders holds its capacity in story points
+  across every project that supplies it. A ticket that does not fit waits,
+  says so on the card, and starts when room frees on any of those boards.
+  Each board's own colony slots still apply.
+
+Rules live in `src/lib/domain/factory.ts`; the engine reads them through
+`src/lib/factory/stage.ts`.
+
 ### CLI agents on your own plan
 
 Any column can run a CLI people already pay for, instead of an API key:

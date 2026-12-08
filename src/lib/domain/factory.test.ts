@@ -12,6 +12,9 @@ import {
   suppliers,
   trailKind,
   usage,
+  stageOf,
+  pointsOf,
+  hasRoom,
   walkers,
   type Factory,
 } from "./factory";
@@ -167,6 +170,61 @@ describe("trails", () => {
     expect(suppliers(cut, "product")).toEqual([
       { projectId: "p1", presetId: "opus" },
     ]);
+  });
+});
+
+describe("the stage a column's work goes through", () => {
+  it("is the building for that column and the agent the project brings it", () => {
+    expect(stageOf(two, "p1", "in_progress")).toMatchObject({
+      building: { id: "coders" },
+      presetId: "haiku",
+    });
+    expect(stageOf(two, "p2", "in_progress")).toMatchObject({
+      building: { id: "coders" },
+      presetId: "opus",
+    });
+  });
+
+  it("has no agent for a project with no trail to the building", () => {
+    expect(stageOf(two, "p2", "todo")).toMatchObject({
+      building: { id: "architect" },
+      presetId: null,
+    });
+  });
+
+  it("has no building once it is taken down", () => {
+    const without = {
+      nodes: two.nodes.filter((n) => n.id !== "coders"),
+      trails: two.trails.filter(
+        (t) => t.from !== "coders" && t.to !== "coders",
+      ),
+    };
+    expect(stageOf(without, "p1", "in_progress")).toEqual({
+      building: null,
+      presetId: null,
+    });
+  });
+
+  it("is none for a column no building does", () => {
+    expect(stageOf(two, "p1", "done")).toBeNull();
+  });
+});
+
+describe("room in a building", () => {
+  it("counts an unsized ticket as one point", () => {
+    expect(pointsOf({})).toBe(1);
+    expect(pointsOf({ storyPoints: 0 })).toBe(1);
+    expect(pointsOf({ storyPoints: 8 })).toBe(8);
+  });
+
+  it("is there up to the capacity, and not past it", () => {
+    expect(hasRoom(13, 5, 8)).toBe(true);
+    expect(hasRoom(13, 6, 8)).toBe(false);
+  });
+
+  it("lets a job bigger than the building in when it is empty", () => {
+    expect(hasRoom(5, 0, 8)).toBe(true);
+    expect(hasRoom(5, 1, 8)).toBe(false);
   });
 });
 

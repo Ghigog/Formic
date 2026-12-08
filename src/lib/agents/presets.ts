@@ -8,6 +8,7 @@ import { DEFAULT_ALLOWANCE_WINDOW_DAYS } from "@/lib/domain/limit-settings";
 import { OUT_OF_USAGE_PHRASE } from "@/lib/domain/notice";
 import { COLUMN_LABELS, type ColumnId } from "@/lib/domain/status";
 import { SHOWCASE_BRIEF } from "./prompts";
+import { stageFor } from "@/lib/factory/stage";
 import { secretNameFor } from "@/lib/domain/providers";
 import { hintFor, open, seal } from "@/lib/secrets/vault";
 import {
@@ -263,8 +264,12 @@ async function slotPreset(projectId: string, slot: ColumnId | "assistant", chose
   const boards = async () =>
     slot === "assistant" ? repo.assistantAgent(projectId) : ((await repo.columnAgents(projectId))[slot] ?? null);
   if (!keys.member) {
-    const presetId = chosen ?? (await boards());
-    return presetId ? repo.presetForRun(presetId) : null;
+    // Once the owner has saved a factory, its trails say which agent a
+    // column runs and its building may bring its own brief.
+    const stage = slot === "assistant" || chosen ? null : await stageFor(projectId, slot);
+    const presetId = chosen ?? (stage ? stage.presetId : await boards());
+    const found = presetId ? await repo.presetForRun(presetId) : null;
+    return found && { ...found, brief: stage?.building?.prompt ?? null };
   }
   // A choice the member may not run (the owner's scout agent, unshared)
   // gives way to their own, rather than leaving them with none.
@@ -292,7 +297,7 @@ async function resolveColumn(projectId: string, column: ColumnId): Promise<Resol
     const limited = limitReason(found.preset, COLUMN_LABELS[column]);
     if (limited) return { kind: "limited", reason: limited };
     const provider = found.preset.provider;
-    const ownBrief = found.preset.prompt.trim();
+    const ownBrief = (("brief" in found && found.brief) || found.preset.prompt).trim();
     return {
       kind: "configured",
       presetId: found.preset.id,

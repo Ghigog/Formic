@@ -226,37 +226,40 @@ function BuildingSettings({
           onBlur={(e) => onTune({ prompt: e.target.value })}
         />
       </label>
-      <fieldset className="grid grid-cols-2 gap-2">
-        <legend className={`${caption} mb-1`}>Limit override</legend>
-        <label className="flex flex-col gap-1">
-          <span className="text-muted text-[11px]">Minutes</span>
-          <input
-            className={field}
-            type="number"
-            min={1}
-            max={1440}
-            placeholder="Default"
-            value={building.overrideMinutes ?? ""}
-            onChange={(e) =>
-              onTune({ overrideMinutes: number(e.target.value) })
-            }
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-muted text-[11px]">Attempts</span>
-          <input
-            className={field}
-            type="number"
-            min={1}
-            max={50}
-            placeholder="Default"
-            value={building.overrideAttempts ?? ""}
-            onChange={(e) =>
-              onTune({ overrideAttempts: number(e.target.value) })
-            }
-          />
-        </label>
-      </fieldset>
+      {/* Only a Coders run is held to a column's own limits today. */}
+      {BUILDINGS[building.type].column === "in_progress" && (
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className={`${caption} mb-1`}>Limit override</legend>
+          <label className="flex flex-col gap-1">
+            <span className="text-muted text-[11px]">Minutes</span>
+            <input
+              className={field}
+              type="number"
+              min={1}
+              max={1440}
+              placeholder="Default"
+              value={building.overrideMinutes ?? ""}
+              onChange={(e) =>
+                onTune({ overrideMinutes: number(e.target.value) })
+              }
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-muted text-[11px]">Attempts</span>
+            <input
+              className={field}
+              type="number"
+              min={1}
+              max={50}
+              placeholder="Default"
+              value={building.overrideAttempts ?? ""}
+              onChange={(e) =>
+                onTune({ overrideAttempts: number(e.target.value) })
+              }
+            />
+          </label>
+        </fieldset>
+      )}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { pointsOf } from "@/lib/domain/factory";
 import "server-only";
 
 import { repository } from "@/lib/db";
@@ -22,9 +23,11 @@ export function loadOf(
 ): Partial<Record<ColumnId, { cards: number; points: number }>> {
   const load: Partial<Record<ColumnId, { cards: number; points: number }>> = {};
   for (const card of cards) {
+    // A ticket waiting its turn is in the column but not in the building.
+    if (card.status === "queued") continue;
     const at = (load[columnOf(card)] ??= { cards: 0, points: 0 });
     at.cards += 1;
-    at.points += card.storyPoints ?? 0;
+    at.points += card.kind === "ticket" ? pointsOf(card) : 0;
   }
   return load;
 }

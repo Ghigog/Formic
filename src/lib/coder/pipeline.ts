@@ -1,5 +1,6 @@
 import "server-only";
 
+import { limitsFor } from "@/lib/factory/stage";
 import { withCardActor } from "@/lib/auth/actor";
 import { startRun, launch, wakePm } from "@/lib/agents/pipeline";
 import { isQuestion } from "@/lib/domain/question";
@@ -303,7 +304,7 @@ async function codeTicket(
         project.ownerId,
         ticket,
         "cli-job",
-        (await repository().columnOverrides(projectId)).in_progress,
+        await limitsFor(projectId, "in_progress"),
       ),
       projectId,
       ticket: { ...ticket, branchName: branch },
@@ -351,7 +352,7 @@ async function codeTicket(
       project.ownerId,
       ticket,
       "loop",
-      (await repository().columnOverrides(projectId)).in_progress,
+      await limitsFor(projectId, "in_progress"),
     );
     await startJobRun({
       projectId,
