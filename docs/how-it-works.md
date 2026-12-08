@@ -147,9 +147,11 @@ Once you save a map, it decides for every project on it:
 
 Eight more buildings can be built on the map: Stakeholder, Design, QA,
 Evaluation, Summary, and three machines that take no model (Approve gate,
-Ship, Playtest). They have no board column and **no work runs through them
-yet**; the board is unchanged by them. QA and Evaluation carry Formic's own
-briefs (`src/lib/factory/briefs.ts`).
+Ship, Playtest). They have no board column. **QA runs**: on a board that carries a model
+to it, an approved pull request is tested by QA before it merges, and what
+QA sends back goes to the Coder. The Reviewer's default brief then leaves
+tests and red CI to QA. The other seven do no work yet. QA and Evaluation
+carry Formic's own briefs (`src/lib/factory/briefs.ts`).
 
 Rules live in `src/lib/domain/factory.ts`; the engine reads them through
 `src/lib/factory/stage.ts`.

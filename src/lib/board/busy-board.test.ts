@@ -23,9 +23,10 @@ import { whyItFailed } from "@/lib/runner/runner";
 import { workedOn } from "@/lib/agents/limit-lift";
 import { hold, RECHECK_MS, recheckReason, resetRechecks } from "@/lib/board/recheck";
 import { specChanged } from "@/lib/pm/recheck";
-import { defaultFactory } from "@/lib/domain/factory";
-import { tune } from "@/lib/factory/edit";
+import { connect, defaultFactory } from "@/lib/domain/factory";
+import { build, tune } from "@/lib/factory/edit";
 import { localUser } from "@/lib/auth/user";
+import { noteTexts } from "@/lib/coder/notes";
 
 /**
  * A busy board, end to end: several tickets overlapping, a merge, and a
@@ -868,5 +869,80 @@ describe("two busy boards sharing the Coders building of one factory", () => {
     expect((await repo.cardById(a!.id))!.status).toBe("running");
     expect((await repo.cardById(b!.id))!.status).toBe("running");
     coder.release();
+  });
+});
+
+describe("a busy board whose factory has a QA building", () => {
+  /** A ticket in review on green CI, on a board that carries a model to the Reviewers and, when asked, to QA. */
+  async function seed(options: { qa: boolean }) {
+    const repo = repository();
+    await repo.setAutoMerge(PROJECT, true);
+    for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
+    const worker = await savePreset({ name: "worker", provider: "anthropic", model: "m", prompt: "" });
+    let map = build(defaultFactory([{ id: PROJECT }], { [PROJECT]: { in_progress: worker.id, in_review: worker.id } }), "qa");
+    if (options.qa) map = connect(map, `pile-${worker.id}`, "qa", "to-qa");
+    await repo.saveFactory((await localUser()).id, map);
+
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 60 });
+    const [ticket] = await repo.createTickets([
+      { epicId: epic.id, key: "Q-1", title: "Save button", description: "d", acceptanceCriteria: ["c"], fileScope: ["src/lib/q"], size: "M", position: 1, dependsOnKeys: [] },
+    ]);
+    const pull = await vcs.openPullRequest({ headBranch: "q-1", baseBranch: "main", title: "Q-1", body: "" });
+    const head = MockVcsClient.setChecks(pull.number, "success");
+    await repo.updateTicket(ticket!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "q-1" });
+
+    // One agent stands in for both: who it is on each call is read off the ticket.
+    const calls: string[] = [];
+    const verdicts: Array<string | null> = [];
+    const reviewer: ReviewerAgent = {
+      async review() {
+        calls.push((await repo.ticketDetail(ticket!.id))!.qaHead ? "qa" : "review");
+        const sendBack = verdicts.shift() ?? null;
+        return { ok: true, value: { summary: "ok", detail: "saw it work", verifiedWith: null, sendBack, followUps: [] }, usage: NO_USAGE };
+      },
+    };
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer, showcase: new MockShowcaseAgent() });
+    const detail = async () => (await repo.ticketDetail(ticket!.id))!;
+    return { repo, pull, head, calls, verdicts, coder, detail };
+  }
+
+  it("has QA test an approved change before it merges, and merges it once QA passes, asking the person nothing", async () => {
+    const { repo, pull, head, calls, detail } = await seed({ qa: true });
+
+    await reviewPullRequest(PROJECT, pull.number, head);
+    await until(async () => (await detail()).status === "merged", "Q-1 merged");
+
+    // Reviewed once, tested once, in that order; neither was asked twice.
+    expect(calls).toEqual(["review", "qa"]);
+    expect(await detail()).toMatchObject({ reviewedSha: head, qaSha: head, qaHead: null });
+    expect((await repo.boardCards(PROJECT)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+  });
+
+  it("does not merge what QA sends back: it goes to the Coder with QA's finding, and both passes are owed again", async () => {
+    const { pull, head, calls, verdicts, coder, detail, repo } = await seed({ qa: true });
+    verdicts.push(null, "Tapping Save does nothing: expected a toast, saw none.");
+
+    await reviewPullRequest(PROJECT, pull.number, head);
+    await until(async () => coder.started.includes("Q-1"), "the Coder to take Q-1 back");
+
+    expect(calls).toEqual(["review", "qa"]);
+    expect((await vcs.pullRequest(pull.number)).merged).toBe(false);
+    expect(await detail()).toMatchObject({ status: "running", reviewedSha: null, qaSha: null, qaHead: null });
+    const notes = (await noteTexts(PROJECT, (await detail()).id)).join("\n");
+    expect(notes).toContain("Sent back by QA: Tapping Save does nothing: expected a toast, saw none.");
+    expect((await repo.boardCards(PROJECT)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
+    coder.release();
+  });
+
+  it("merges on the review alone when the board carries nothing to the QA building", async () => {
+    const { pull, head, calls, detail } = await seed({ qa: false });
+
+    await reviewPullRequest(PROJECT, pull.number, head);
+    await until(async () => (await detail()).status === "merged", "Q-1 merged");
+
+    expect(calls).toEqual(["review"]);
+    expect(await detail()).toMatchObject({ qaSha: null, qaHead: null });
   });
 });

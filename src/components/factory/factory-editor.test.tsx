@@ -216,7 +216,7 @@ describe("FactoryEditor", () => {
     ).toBeInTheDocument();
   });
 
-  it("builds a factory-only building with Formic's brief on offer, and says no board work runs through it yet", async () => {
+  it("builds a factory-only building with Formic's brief on offer, which runs, so it does not say otherwise", async () => {
     render(<FactoryEditor view={view} />);
     fireEvent.change(screen.getByLabelText("Build"), {
       target: { value: "qa" },
@@ -230,9 +230,8 @@ describe("FactoryEditor", () => {
       screen.getByRole("group", { name: "QA, factory only" }),
     ).toBeInTheDocument();
     const qa = panel("QA");
-    expect(
-      qa.getByText(/no board work runs through it yet/),
-    ).toBeInTheDocument();
+    // QA does run; a building that does not yet says so.
+    expect(qa.queryByText(/no board work runs through it yet/)).toBeNull();
     expect(
       (qa.getByLabelText("Prompt") as HTMLTextAreaElement).placeholder,
     ).toMatch(/^You are the QA Agent\./);

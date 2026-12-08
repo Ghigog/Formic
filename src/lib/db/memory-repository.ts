@@ -121,6 +121,8 @@ interface TicketExtras {
   followUps?: FollowUp[];
   reviewedSha?: string | null;
   reviewedHead?: string | null;
+  qaHead?: string | null;
+  qaSha?: string | null;
   stackedOn?: string | null;
   waitsForMerge?: string | null;
   lastCommitAt?: Date | null;
@@ -2010,6 +2012,8 @@ export class MemoryRepository implements Repository {
     if (update.followUps !== undefined) extras.followUps = update.followUps;
     if (update.reviewedSha !== undefined) extras.reviewedSha = update.reviewedSha;
     if (update.reviewedHead !== undefined) extras.reviewedHead = update.reviewedHead;
+    if (update.qaHead !== undefined) extras.qaHead = update.qaHead;
+    if (update.qaSha !== undefined) extras.qaSha = update.qaSha;
     if (update.stackedOn !== undefined) extras.stackedOn = update.stackedOn;
     if (update.waitsForMerge !== undefined) card.waitsForMerge = update.waitsForMerge;
     if (update.moveOnly !== undefined && card) card.moveOnly = update.moveOnly;
@@ -2876,6 +2880,8 @@ function toDetail(
     followUps: extras?.followUps ?? [],
     reviewedSha: extras?.reviewedSha ?? null,
     reviewedHead: extras?.reviewedHead ?? null,
+    qaHead: extras?.qaHead ?? null,
+    qaSha: extras?.qaSha ?? null,
     stackedOn: extras?.stackedOn ?? null,
     waitsForMerge: card.waitsForMerge ?? null,
     moveOnly: card.moveOnly ?? false,

@@ -447,6 +447,10 @@ model Ticket {
   /// was reviewed four times when nothing was read. Cleared when the review
   /// answers, and when a person moves the card.
   reviewedHead      String?
+  /// The head handed to the factory's QA building, while it tests it, and the
+  /// head it passed. A project with a QA building merges only a head QA passed.
+  qaHead            String?
+  qaSha             String?
   /// When its story points were auto-escalated. Set once, so it happens once.
   autoEscalatedAt   DateTime?
   /// When it merged, and what the merge scored: its story points times the

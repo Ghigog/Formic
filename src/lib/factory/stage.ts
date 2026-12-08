@@ -6,10 +6,13 @@ import type { BoardCard, ColumnOverride } from "@/lib/domain/entities";
 import {
   pointsOf,
   stageOf,
+  stationOf,
   suppliers,
   type Building,
+  type BuildingType,
   type Factory,
 } from "@/lib/domain/factory";
+import { BUILDING_BRIEFS } from "./briefs";
 import type { ColumnId } from "@/lib/domain/status";
 import { authMode } from "@/lib/auth/session";
 import { localUser } from "@/lib/auth/user";
@@ -33,6 +36,26 @@ export async function stageFor(projectId: string, column: ColumnId) {
   const project = await repository().projectById(projectId);
   const factory = project && (await factoryOf(project));
   return factory ? stageOf(factory, projectId, column) : null;
+}
+
+/**
+ * A factory-only building at work for a board: the agent the board carries
+ * to it and the brief it works to. Null when no map applies, the building
+ * does not stand, or the board has no trail to it.
+ */
+export async function stationFor(
+  projectId: string,
+  type: BuildingType,
+): Promise<{ presetId: string; brief: string | null } | null> {
+  const project = await repository().projectById(projectId);
+  const factory = project && (await factoryOf(project));
+  const station = factory && stationOf(factory, projectId, type);
+  return station
+    ? {
+        presetId: station.presetId,
+        brief: station.building.prompt ?? BUILDING_BRIEFS[type] ?? null,
+      }
+    : null;
 }
 
 /** A column's limits for a board: its building's own minutes and attempts over the column's. */

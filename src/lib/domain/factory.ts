@@ -372,6 +372,23 @@ export function stageOf(
   return { building, presetId: supplier?.presetId ?? null };
 }
 
+/** The agent `projectId` carries to the one building of a kind, or null when none stands or no trail reaches it. */
+export function stationOf(
+  factory: Factory,
+  projectId: string,
+  type: BuildingType,
+): { building: Building; presetId: string } | null {
+  const building = factory.nodes.find(
+    (n): n is Building => n.kind === "building" && n.type === type,
+  );
+  const supplier = building
+    ? suppliers(factory, building.id).find((s) => s.projectId === projectId)
+    : undefined;
+  return building && supplier
+    ? { building, presetId: supplier.presetId }
+    : null;
+}
+
 /** What a ticket takes of a building counted in points: an unsized one counts as 1. */
 export function pointsOf(card: { storyPoints?: number | null }): number {
   return Math.max(1, card.storyPoints ?? 1);

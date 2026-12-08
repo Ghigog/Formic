@@ -3053,6 +3053,8 @@ type TicketRow = {
   followUps: unknown;
   reviewedSha: string | null;
   reviewedHead: string | null;
+  qaHead: string | null;
+  qaSha: string | null;
   stackedOn: string | null;
   waitsForMerge: string | null;
   moveOnly: boolean;
@@ -3196,6 +3198,8 @@ function toTicketDetail(row: TicketRow): TicketDetail {
     followUps: checkFollowUps(row.followUps),
     reviewedSha: row.reviewedSha,
     reviewedHead: row.reviewedHead,
+    qaHead: row.qaHead,
+    qaSha: row.qaSha,
     stackedOn: row.stackedOn,
     waitsForMerge: row.waitsForMerge,
     moveOnly: row.moveOnly,

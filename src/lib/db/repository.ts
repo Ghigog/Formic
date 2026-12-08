@@ -467,6 +467,9 @@ export interface TicketDetail {
    * back, and after a person moves the card.
    */
   reviewedHead: string | null;
+  /** The head the factory's QA building is testing now, and the head it passed. Null without one. */
+  qaHead: string | null;
+  qaSha: string | null;
   /**
    * Stacked: the branch of the prerequisite whose open pull request this
    * ticket builds on, and its own pull request's base until that one merges.
@@ -535,6 +538,8 @@ export interface TicketUpdate {
   followUps?: FollowUp[];
   reviewedSha?: string | null;
   reviewedHead?: string | null;
+  qaHead?: string | null;
+  qaSha?: string | null;
   stackedOn?: string | null;
   waitsForMerge?: string | null;
   moveOnly?: boolean;

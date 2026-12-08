@@ -59,6 +59,8 @@ export interface AgentConfig {
   apiKey?: string | null;
   /** A CLI agent's Actions secret, or null for its default name. */
   secretName?: string | null;
+  /** The factory's QA at work in the review's place: it tests, and fixes nothing. */
+  qa?: boolean;
 }
 
 export interface Usage {

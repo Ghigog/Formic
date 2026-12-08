@@ -159,7 +159,7 @@ export class LoopReviewerAgent implements ReviewerAgent {
       workspace: input.workspace,
       ticketId: input.task.ticketId,
       role: "reviewer",
-      system: withCodingRules(this.config.brief ?? REVIEWER_BRIEF, "reviewer"),
+      system: withCodingRules(this.config.brief ?? REVIEWER_BRIEF, this.config.qa ? "qa" : "reviewer"),
       provider: this.config.provider,
       model: this.config.model,
       apiKey: this.config.apiKey,

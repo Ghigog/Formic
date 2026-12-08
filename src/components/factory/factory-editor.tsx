@@ -139,6 +139,7 @@ export function FactoryEditor({ view }: { view: FactoryView }) {
                 <p className="text-muted text-[13px] leading-5">
                   {BUILDING_NOTES[node.type]}{" "}
                   {BUILDINGS[node.type].column === null &&
+                    node.type !== "qa" &&
                     "It stands on the map only: no board work runs through it yet."}
                 </p>
               )}
