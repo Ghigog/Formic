@@ -1,4 +1,5 @@
-import type { BuildingType } from "@/lib/domain/factory";
+import { BUILDINGS, type BuildingType } from "@/lib/domain/factory";
+import { DEFAULT_BRIEF } from "@/lib/agents/prompts";
 
 /**
  * Formic's own brief for the buildings only the factory has. A building's
@@ -59,3 +60,9 @@ export const BUILDING_BRIEFS: Partial<Record<BuildingType, string>> = {
   qa: QA_BRIEF,
   evaluation: EVALUATION_BRIEF,
 };
+
+/** What a building works to when its own prompt is empty: its column's brief, or Formic's for a factory-only one. */
+export function defaultBrief(type: BuildingType): string | null {
+  const column = BUILDINGS[type].column;
+  return column ? DEFAULT_BRIEF[column] : (BUILDING_BRIEFS[type] ?? null);
+}

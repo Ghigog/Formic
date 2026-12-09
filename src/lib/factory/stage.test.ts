@@ -130,19 +130,20 @@ describe("a board on a saved factory", () => {
     });
   });
 
-  it("writes Done's showcase in Summary, with the building's prompt added to the showcase brief", async () => {
-    const pm = await agent("pm", "");
+  it("writes Done's showcase in Summary, on the showcase brief until the building's prompt, edited from it, replaces it", async () => {
+    const pm = await agent("pm", "Be warm.");
     const factory = defaultFactory([{ id: PROJECT }], {
       [PROJECT]: { done: pm.id },
     });
-    await save(
-      tune(factory, "summary", { prompt: "Lead with the demo link." }),
-    );
+    await save(factory);
+    const plain = await agentConfigFor(PROJECT, "done");
+    expect(plain).toMatchObject({ model: "claude-pm" });
+    expect(plain?.brief).toContain(SHOWCASE_BRIEF);
+    expect(plain?.brief).toContain("Be warm.");
 
-    const config = await agentConfigFor(PROJECT, "done");
-    expect(config).toMatchObject({ model: "claude-pm" });
-    expect(config?.brief).toContain(SHOWCASE_BRIEF);
-    expect(config?.brief).toContain("Lead with the demo link.");
+    const edited = `${SHOWCASE_BRIEF}\nLead with the demo link.`;
+    await save(tune(factory, "summary", { prompt: edited }));
+    expect((await agentConfigFor(PROJECT, "done"))?.brief).toBe(edited);
   });
 
   it("keeps Done on the board's assistant agent when no Summary is supplied for it", async () => {

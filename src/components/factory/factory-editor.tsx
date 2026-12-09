@@ -22,7 +22,7 @@ import {
   freshTrailId,
   tune,
 } from "@/lib/factory/edit";
-import { BUILDING_BRIEFS, BUILDING_NOTES } from "@/lib/factory/briefs";
+import { BUILDING_NOTES, defaultBrief } from "@/lib/factory/briefs";
 import type { FactoryView } from "@/lib/factory/view";
 import { FactoryMap } from "./factory-map";
 
@@ -276,12 +276,17 @@ function BuildingSettings({
         <span className={caption}>Prompt</span>
         <textarea
           className={`${field} h-32 py-2 leading-5 max-md:h-32`}
-          placeholder={
-            BUILDING_BRIEFS[building.type] ??
-            "Formic's own brief for this stage"
+          placeholder="No prompt yet: write what this building should do."
+          // Starts from Formic's brief so it can be edited; left as is, it stays Formic's.
+          defaultValue={building.prompt ?? defaultBrief(building.type) ?? ""}
+          onBlur={(e) =>
+            onTune({
+              prompt:
+                e.target.value.trim() === defaultBrief(building.type)?.trim()
+                  ? null
+                  : e.target.value,
+            })
           }
-          defaultValue={building.prompt ?? ""}
-          onBlur={(e) => onTune({ prompt: e.target.value })}
         />
       </label>
       {/* Only a Coders run is held to a column's own limits today. */}

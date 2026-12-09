@@ -307,7 +307,8 @@ async function resolveColumn(projectId: string, column: ColumnId): Promise<Resol
     if (limited) return { kind: "limited", reason: limited };
     const provider = found.preset.provider;
     const replaced = override?.column === column ? override : undefined;
-    const ownBrief = (replaced?.brief || ("brief" in found && found.brief) || found.preset.prompt).trim();
+    const buildingBrief = (("brief" in found && found.brief) || "").trim();
+    const ownBrief = (replaced?.brief || buildingBrief || found.preset.prompt).trim();
     // With a QA building after it, the Reviewer judges the diff and leaves the tests to QA.
     const beforeQa = column === "in_review" && !replaced && !ownBrief && (await stationFor(projectId, "qa")) !== null;
     return {
@@ -316,12 +317,13 @@ async function resolveColumn(projectId: string, column: ColumnId): Promise<Resol
       config: {
         provider,
         model: found.preset.model,
-        // An empty prompt keeps the column's built-in brief. Done always
-        // writes the showcase on the showcase brief, a skill the PM runs:
-        // its own chat instructions add to that rather than replace it.
+        // An empty prompt keeps the column's built-in brief. Done writes the
+        // showcase on the showcase brief: the PM agent's own chat instructions
+        // add to it, while a Summary building's prompt, edited from it, replaces it.
         brief:
           column === "done"
-            ? `${SHOWCASE_BRIEF}${ownBrief ? `\n\nThe person's instructions for you:\n${ownBrief}` : ""}`
+            ? buildingBrief ||
+              `${SHOWCASE_BRIEF}${ownBrief ? `\n\nThe person's instructions for you:\n${ownBrief}` : ""}`
             : ownBrief || (beforeQa ? REVIEWER_BEFORE_QA_BRIEF : undefined),
         ...(replaced?.qa ? { qa: true } : {}),
         secretName: found.preset.secretName ?? null,
