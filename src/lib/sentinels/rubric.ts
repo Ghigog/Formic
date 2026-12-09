@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { AuditCheck, AuditKind, AuditReport, CommandPass, Rubric, RubricCheck } from "@/lib/db/repository";
-import type { Sentinel } from "./roster";
+import { sentinel, usesRubric, type Sentinel } from "./roster";
 import type { CheckRevision } from "./rubric-fix";
 
 /**
@@ -17,12 +17,16 @@ import type { CheckRevision } from "./rubric-fix";
 export type Goal =
   | { kind: "calibrate" }
   | { kind: "audit"; rubric: Rubric }
+  /** Cloudflare's security audit, scored from its findings with no rubric (./security). */
+  | { kind: "security" }
   /** Rewrite one check of the rubric from the note the person approved. */
   | { kind: "revise"; rubric: Rubric; checkId: string; note: string };
 
 /** A run's goal from its record, or null for an audit started without a rubric. */
-export function goalOf(run: { kind: AuditKind; rubric: Rubric | null }): Goal | null {
+export function goalOf(run: { kind: AuditKind; rubric: Rubric | null; sentinel: string }): Goal | null {
   if (run.kind === "calibrate") return { kind: "calibrate" };
+  const s = sentinel(run.sentinel);
+  if (run.kind === "audit" && s && !usesRubric(s)) return { kind: "security" };
   // A revision needs its check and note, which only its fix knows.
   if (run.kind === "revise") return null;
   return run.rubric ? { kind: "audit", rubric: run.rubric } : null;

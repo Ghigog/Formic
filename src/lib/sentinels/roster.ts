@@ -39,6 +39,11 @@ export interface Sentinel {
   include?: RegExp[];
   /** Story points that may ship after its audit before the audit is stale. */
   staleAfterPoints: number;
+  /**
+   * How it audits: against a rubric it calibrates (the default), or by
+   * running Cloudflare's security-audit skill, scored from its findings (./security).
+   */
+  audit?: "rubric" | "security-audit";
 }
 
 /** Story points shipped after an audit before it no longer describes the code. */
@@ -132,9 +137,10 @@ export const SENTINELS: readonly Sentinel[] = [
     kind: "Hippie, assassin",
     persona:
       "You are Twodoodes, an assassin in a tie-dye shirt with a blade where the beads should be. You are mellow, unhurried and genuinely sorry about what happens to anyone who reaches for a door you have locked, and you trust nobody who says they are already inside. You are SecOps.",
-    task: "Audit authentication, authorisation, secrets handling, input validation, security headers and dependency risk.",
+    task: "Hunt for vulnerabilities that cross a real trust boundary, with Cloudflare's security-audit skill: every candidate is checked by a fresh verifier, and only confirmed findings carry a severity. The worst confirmed severity sets the stars.",
     focus: [/auth/i, /secret|vault|crypt|token|session/i, /middleware|proxy/, /(^|\/)api\//, /\.env/, /next\.config|package\.json$/],
     evidence: ["deps", "security"],
+    audit: "security-audit",
   },
   {
     id: "devops",
@@ -263,8 +269,19 @@ export function promptFor(s: Sentinel): string {
   return `${s.persona} ${s.task} ${REPORT_RULES}`;
 }
 
+/** Whether the sentinel calibrates a rubric and is scored against it. */
+export function usesRubric(s: Pick<Sentinel, "audit">): boolean {
+  return s.audit !== "security-audit";
+}
+
+/** What summoning it does next: calibrate first when it needs a rubric and has none. */
+export function nextRun(s: Pick<Sentinel, "audit">, hasRubric: boolean): "audit" | "calibrate" {
+  return hasRubric || !usesRubric(s) ? "audit" : "calibrate";
+}
+
 /** The steps a run reports, in order. */
 export function stepsFor(s: Sentinel, kind: "audit" | "calibrate" | "revise" = "audit"): string[] {
+  if (!usesRubric(s)) return ["Listing files", "Gathering the facts", "Starting the security audit", "Writing report"];
   return [
     "Listing files",
     "Gathering the facts",

@@ -11,6 +11,7 @@ import { resetEnvCache } from "@/lib/secrets/env";
 import { MockVcsClient, STAGING_PREFIX, resetVcs, setVcs } from "@/lib/vcs";
 import { parseCliReport } from "./cli";
 import { SENTINELS } from "./roster";
+import { SECURITY_NEEDS_CLAUDE, SECURITY_SKILL } from "./security";
 import { summonSentinel, sentinelsFor } from "./service";
 
 /** A sentinel audited by a CLI agent, in a GitHub Actions job. */
@@ -182,6 +183,60 @@ describe("a sentinel on a CLI agent", () => {
     await completeCliRun(PROJECT, { job: dispatch.job!, mode: "ask", conclusion: "success", url: null });
     expect((await sentinelsFor(PROJECT))[first.id]).toMatchObject({ stars: null });
     expect((await audits()).filter((a) => a.kind === "audit" && a.status === "done")).toHaveLength(0);
+  });
+});
+
+describe("the security Sentinel", () => {
+  const secops = SENTINELS.find((s) => s.id === "secops")!;
+  const FINDINGS = {
+    quote: "Your door was open, friend.",
+    summary: "One confirmed hole. The rest held.",
+    profile: "standard",
+    complete: true,
+    coverage: "Every HTTP route and the webhook.",
+    findings: [
+      { verdict: "needs_validation", severity: "low", title: "Proxy may trust X-Forwarded-For", ref: "src/proxy.ts:4", detail: "Needs the deployed proxy config." },
+      { verdict: "confirmed", severity: "high", title: "Board read without a membership check", ref: "src/api/board.ts:12", detail: "Any user reads any board. Check membership." },
+    ],
+    hardening: [{ text: "Add a CSP report URI.", ref: null }],
+    likes: [{ text: "Sessions are revocable.", ref: "src/auth.ts" }],
+    files: ["src/api/board.ts"],
+  };
+
+  async function setUpSecurity(provider: "claude-code" | "codex" = "claude-code") {
+    await earnLevel(secops.unlockLevel);
+    const preset = await savePreset({ name: provider, provider, model: "", prompt: "", apiKey: "tok" });
+    await repository().setAssistantAgent(PROJECT, preset.id);
+    const client = new MockVcsClient("acme/widgets");
+    await client.commitFile((await projectFor(PROJECT)).baseBranch, RUNNER_WORKFLOW_PATH, runnerWorkflow(), "install");
+    return client;
+  }
+
+  it("audits with Cloudflare's skill at its pinned commit, without calibrating, and scores from the confirmed findings", async () => {
+    const client = await setUpSecurity();
+    expect(await summonSentinel(PROJECT, secops.id, "calibrate")).toMatchObject({ ok: false, status: 409 });
+    expect(await summonSentinel(PROJECT, secops.id)).toEqual({ ok: true });
+    await vi.waitFor(() => expect(MockVcsClient.runner().dispatches.length).toBeGreaterThan(0));
+    const dispatch = MockVcsClient.runner().dispatches.at(-1)!.inputs;
+    expect(dispatch).toMatchObject({ mode: "ask", cli: "claude" });
+    expect(dispatch.prompt).toContain(`checkout --quiet --detach ${SECURITY_SKILL.sha}`);
+    // The GitHub facts the job's token cannot read travel in the prompt.
+    expect(dispatch.prompt).toContain("GitHub's own security features:");
+
+    await client.commitFile(`${STAGING_PREFIX}${dispatch.job}`, ANSWER_PATH, JSON.stringify(FINDINGS), "answer");
+    await completeCliRun(PROJECT, { job: dispatch.job!, mode: "ask", conclusion: "success", url: null });
+
+    const state = (await sentinelsFor(PROJECT))[secops.id]!;
+    expect(state).toMatchObject({ stars: 2, rubric: null, error: null, files: ["src/api/board.ts"] });
+    expect(state.report?.wrong).toEqual([{ text: "High: Board read without a membership check. Any user reads any board. Check membership.", ref: "src/api/board.ts:12" }]);
+    expect(state.report?.missing[0]!.text).toMatch(/^Not confirmed yet: Proxy may trust/);
+  });
+
+  it("refuses an agent without sub-agents", async () => {
+    await setUpSecurity("codex");
+    expect(await summonSentinel(PROJECT, secops.id)).toEqual({ ok: true });
+    await vi.waitFor(async () => expect((await sentinelsFor(PROJECT))[secops.id]!.error).toBe(SECURITY_NEEDS_CLAUDE));
+    expect(MockVcsClient.runner().dispatches).toHaveLength(0);
   });
 });
 

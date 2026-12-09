@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { gradeOf, type GradeSummary } from "@/lib/sentinels/grade";
-import { SENTINELS, isUnlocked } from "@/lib/sentinels/roster";
+import { SENTINELS, isUnlocked, nextRun } from "@/lib/sentinels/roster";
 import { starsOf, type SentinelStates } from "@/lib/sentinels/view";
 import type { AuditKind } from "@/lib/db/repository";
 import type { BoardCard } from "@/lib/domain/entities";
@@ -179,7 +179,7 @@ export function SentinelsProvider({
     SENTINELS.filter((s) => isUnlocked(s, level, unlockAll)).forEach((s, i) => {
       const st = latest.current[s.id];
       if (st?.running || st?.hold) return;
-      setTimeout(() => void summon(s.id, st?.rubric ? "audit" : "calibrate"), i * 240);
+      setTimeout(() => void summon(s.id, nextRun(s, !!st?.rubric)), i * 240);
     });
   }, [summon, level, unlockAll]);
 

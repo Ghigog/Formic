@@ -1,5 +1,5 @@
 import type { AuditKind, AuditRecord, AuditReport, Rubric, RubricCheck } from "@/lib/db/repository";
-import { SENTINELS } from "./roster";
+import { SENTINELS, usesRubric } from "./roster";
 import { sameRubric } from "./rubric";
 
 /**
@@ -9,8 +9,8 @@ import { sameRubric } from "./rubric";
 
 /** A run that has not moved for this long died with the function running it. */
 export const STALE_AFTER_MS = 10 * 60_000;
-/** A GitHub Actions job takes minutes to start and read the repository, and reports when it ends. */
-export const STALE_JOB_AFTER_MS = 45 * 60_000;
+/** A GitHub Actions job may run its full 60 minutes, after minutes spent starting, and reports when it ends. */
+export const STALE_JOB_AFTER_MS = 75 * 60_000;
 
 /** The error of a run its board owner stopped, so the page can tell it from a failure. */
 export const SENTINEL_STOPPED = "Stopped by you. Summon it again when you're ready.";
@@ -90,7 +90,8 @@ export function sentinelStates(
       .filter((a) => a.sentinel === s.id)
       .sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
     const done = mine.filter((a) => a.kind === "audit" && a.status === "done").at(-1) ?? null;
-    const calibrated = mine.filter((a) => a.kind === "calibrate" && a.status === "done" && a.rubric).at(-1) ?? null;
+    // A sentinel without a rubric ignores any it calibrated before it changed.
+    const calibrated = usesRubric(s) ? (mine.filter((a) => a.kind === "calibrate" && a.status === "done" && a.rubric).at(-1) ?? null) : null;
     // Any report's Epic still open holds the next audit, not only the latest report's.
     const heldBy = mine.filter((a) => a.epicId && openEpics[a.epicId]).at(-1)?.epicId ?? null;
     const newest = mine.at(-1) ?? null;
@@ -109,7 +110,7 @@ export function sentinelStates(
       quote: done?.quote ?? null,
       summary: done?.summary ?? null,
       report: done?.report ?? null,
-      scoredWith: done?.rubric ?? null,
+      scoredWith: usesRubric(s) ? (done?.rubric ?? null) : null,
       at: done?.finishedAt ? new Date(done.finishedAt).toISOString() : null,
       model: done?.model ?? null,
       files: done?.files ?? [],

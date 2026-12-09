@@ -480,6 +480,16 @@ describe("SentinelsPage carousel and report modal", () => {
     vi.unstubAllGlobals();
   });
 
+  it("audits SecOps straight away: Cloudflare's audit has no rubric to calibrate", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) });
+    vi.stubGlobal("fetch", fetchMock);
+    await open();
+    const i = SENTINELS.findIndex((x) => x.id === "secops");
+    await userEvent.click(within(card(i)).getByRole("button", { name: "Audit" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/sentinels/secops", post("audit"));
+    vi.unstubAllGlobals();
+  });
+
   it("Enter on the Re-audit button audits again and does not open the modal", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) });
     vi.stubGlobal("fetch", fetchMock);

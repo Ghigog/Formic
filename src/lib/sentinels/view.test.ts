@@ -98,19 +98,26 @@ describe("sentinelStates", () => {
 
   it("keeps the rubric apart from the report, and says when it changed since", () => {
     const rubric = (bar: string) => ({ context: "c", rungs: [{ stars: 2, checks: [{ id: "2a", text: bar, how: "h" }] }] });
-    const calibration = audit({ kind: "calibrate", stars: null, report: null, rubric: rubric("old"), startedAt: new Date(T0 - 9000) });
-    const scored = audit({ rubric: rubric("old") });
-    let s = sentinelStates([calibration, scored], T0 + 2000).secops!;
+    const calibration = audit({ sentinel: "qa", kind: "calibrate", stars: null, report: null, rubric: rubric("old"), startedAt: new Date(T0 - 9000) });
+    const scored = audit({ sentinel: "qa", rubric: rubric("old") });
+    let s = sentinelStates([calibration, scored], T0 + 2000).qa!;
     expect(s).toMatchObject({ stars: 3, rubric: { rubric: rubric("old") }, rubricChanged: false, running: null, error: null });
 
-    const again = audit({ kind: "calibrate", stars: null, report: null, rubric: rubric("new"), startedAt: new Date(T0 + 5000) });
-    s = sentinelStates([calibration, scored, again], T0 + 9000).secops!;
+    const again = audit({ sentinel: "qa", kind: "calibrate", stars: null, report: null, rubric: rubric("new"), startedAt: new Date(T0 + 5000) });
+    s = sentinelStates([calibration, scored, again], T0 + 9000).qa!;
     expect(s).toMatchObject({ stars: 3, rubric: { rubric: rubric("new") }, scoredWith: rubric("old"), rubricChanged: true });
 
-    const running = audit({ kind: "calibrate", status: "running", stars: null, rubric: null, startedAt: new Date(T0 + 8000) });
-    s = sentinelStates([calibration, scored, running], T0 + 9000).secops!;
+    const running = audit({ sentinel: "qa", kind: "calibrate", status: "running", stars: null, rubric: null, startedAt: new Date(T0 + 8000) });
+    s = sentinelStates([calibration, scored, running], T0 + 9000).qa!;
     expect(s.running).toMatchObject({ kind: "calibrate" });
     expect(s.rubric?.rubric).toEqual(rubric("old"));
+  });
+
+  it("gives the security Sentinel no rubric, even one it calibrated before it ran Cloudflare's audit", () => {
+    const rubric = { context: "c", rungs: [{ stars: 2, checks: [{ id: "2a", text: "old", how: "h" }] }] };
+    const calibration = audit({ kind: "calibrate", stars: null, report: null, rubric, startedAt: new Date(T0 - 9000) });
+    const scored = audit({ rubric });
+    expect(sentinelStates([calibration, scored], T0 + 2000).secops).toMatchObject({ stars: 3, rubric: null, scoredWith: null, rubricChanged: false });
   });
 
   describe("auditStale", () => {

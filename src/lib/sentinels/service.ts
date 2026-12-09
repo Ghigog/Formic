@@ -25,7 +25,8 @@ function snapshotWanted(path: string, size: number): boolean {
   return size <= 400_000;
 }
 import { scoreOf } from "@/lib/colony/game";
-import { isUnlocked, sentinel as findSentinel, stepsFor } from "./roster";
+import { isUnlocked, sentinel as findSentinel, stepsFor, usesRubric } from "./roster";
+import { SECURITY_NEEDS_CLAUDE } from "./security";
 import { columnOf } from "@/lib/domain/status";
 import { SENTINEL_STOPPED, sentinelStates, type AppliedFix, type OpenEpics, type SentinelStates, type Shipped } from "./view";
 
@@ -195,15 +196,19 @@ async function run(
   if (kind === "audit" && current?.hold) {
     return { ok: false, error: `${current.hold.key} is still open. Finish or archive it before auditing again.`, status: 409 };
   }
+  if (!usesRubric(s) && kind !== "audit") {
+    return { ok: false, error: `${s.name} has no rubric: Cloudflare's security audit scores from what it confirms.`, status: 409 };
+  }
   const rubric = current?.rubric?.rubric ?? null;
-  if (kind === "audit" && !rubric) {
+  if (kind === "audit" && !rubric && usesRubric(s)) {
     return { ok: false, error: `Calibrate ${s.who} first: an audit is scored against the rubric calibrating writes.`, status: 409 };
   }
   if (kind === "revise" && !rubric) {
     return { ok: false, error: `${s.who} has no rubric to revise.`, status: 409 };
   }
-  const goal: Goal =
-    kind === "calibrate"
+  const goal: Goal = !usesRubric(s)
+    ? { kind: "security" }
+    : kind === "calibrate"
       ? { kind }
       : kind === "revise"
         ? { kind, rubric: rubric!, checkId: fix!.checkId, note: fix!.suggestion }
@@ -212,7 +217,7 @@ async function run(
   const repo = repository();
   // The code this run reads, resolved once. An audit that cannot is stamped null and still runs.
   const commitSha = await baseHead(projectId);
-  const audit = await repo.startAudit(projectId, s.id, kind, goal.kind === "calibrate" ? null : goal.rubric, commitSha);
+  const audit = await repo.startAudit(projectId, s.id, kind, "rubric" in goal ? goal.rubric : null, commitSha);
   // Before the run can land, so a fast one is not marked revising after it applied.
   if (fix) await repo.updateRubricFix(fix.id, { status: "revising", error: null });
   const controller = new AbortController();
@@ -231,6 +236,10 @@ async function run(
       const agent = await sentinelAgent(projectId);
 
       if (agent.kind === "none") return await fail(agent.reason);
+      // The skill needs a shell and parallel sub-agents, which only Claude Code brings here.
+      if (goal.kind === "security" && agent.kind !== "mock" && (agent.kind !== "cli" || agent.agent.info.cli !== "claude")) {
+        return await fail(SECURITY_NEEDS_CLAUDE);
+      }
       if (agent.kind === "cli") {
         // The audit runs in GitHub Actions and finishes when its report comes back.
         await log(`Starting ${agent.agent.info.label} in GitHub Actions`);
@@ -265,6 +274,7 @@ async function run(
           return await repo.finishAudit(audit.id, { status: "done", rubric: made, summary: made.context, model: "mock" });
         }
         const { stars, ...canned } = CANNED[s.id]!;
+        if (goal.kind === "security") return await repo.finishAudit(audit.id, { status: "done", ...canned, stars, model: "mock" });
         const scored = scoredReport(goal.rubric, canned.report, cannedChecks(goal.rubric, stars));
         return await repo.finishAudit(audit.id, { status: "done", ...canned, ...scored, model: "mock" });
       }

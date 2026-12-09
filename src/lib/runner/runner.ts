@@ -1575,15 +1575,24 @@ export async function startCliSentinel(input: {
   if (!s) return { ok: false, reason: "No such sentinel." };
   const project = await projectFor(input.projectId);
   const creds = await credentialsForProject(project);
+  const client = vcs(project.repoFullName, creds.repoToken);
+  // The security audit is handed what the job's token cannot read: alerts, branch protection, licences.
+  let facts: string[] = [];
+  if (input.goal.kind === "security" && s.evidence?.length) {
+    await repo.logAudit(input.auditId, "Gathering the facts");
+    const { gatherEvidence } = await import("@/lib/sentinels/gather");
+    const files = await client.listFiles(project.baseBranch).catch(() => []);
+    facts = (await gatherEvidence({ client, branch: project.baseBranch, files, kinds: s.evidence })).sections;
+  }
   const started = await dispatch({
-    client: vcs(project.repoFullName, creds.repoToken),
+    client,
     baseBranch: project.baseBranch,
     agent: input.agent,
     job: jobId(input.auditId, randomUUID().slice(0, 8), input.attempt ?? 1),
     mode: "ask",
     cardKey: "sentinel",
     from: project.baseBranch,
-    prompt: cliAuditPrompt(s, project.repoFullName, input.goal, input.retry),
+    prompt: cliAuditPrompt(s, project.repoFullName, input.goal, input.retry, facts),
     record: (job) => repo.setAuditJob(input.auditId, job, input.agent.presetId),
   });
   return started.ok ? { ok: true } : { ok: false, reason: started.reason };
