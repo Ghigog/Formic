@@ -17,11 +17,12 @@ available (no Actions access, nothing uploaded), the Sentinel is told that,
 and it says so in its report instead of guessing why.
 
 A CLI Sentinel runs in GitHub Actions with a shell, so it can find all of
-this itself and isn't handed any of it.
+this itself and isn't handed any of it, except SecOps (below).
 
 ## How the stars are set
 
 A Sentinel's stars come from a rubric, not from its impression of the code.
+SecOps is the exception: see below.
 This follows the usual practice for LLM-as-a-judge and agent-as-a-judge
 evaluations: a fixed list of written requirements, one pass/fail verdict per
 requirement backed by evidence, and the score worked out from those verdicts
@@ -51,6 +52,27 @@ recalibrate, the profile says the stars came from an earlier rubric until
 the next audit. An Epic made from a report lists the unmet checks first,
 lowest star first, since those are what earn the next star.
 
+## SecOps runs Cloudflare's security audit
+
+SecOps has no rubric. It runs Cloudflare's
+[security-audit skill](https://github.com/cloudflare/security-audit-skill),
+pinned by commit in `src/lib/sentinels/security.ts`, with Claude Code in
+GitHub Actions: it needs a shell and parallel sub-agents. With any other
+assistant agent, no model reads the code: the report is GitHub's security
+alerts alone, at most 3 stars, and says the full audit did not run. Isolated hunters work from a coverage
+ledger, a fresh verifier tries to disprove each candidate, and only confirmed
+findings carry a severity. The runner has network and the agent's credential,
+so it is not the sandbox the skill asks for: SecOps reads code and does not
+run it, and leads that need running stay "not confirmed yet".
+
+Formic hands it the GitHub facts the job's token can't read: security
+alerts, branch protection, settings and the dependency list. They are leads,
+not findings.
+
+The stars come from the findings, in code: a confirmed critical is 1, high 2,
+medium 3, and low, informational, an open lead or a partial run (quick
+profile or incomplete) 4. A complete run with none of those is 5.
+
 ## Who gets what
 
 | Sentinel | Facts |
@@ -58,7 +80,7 @@ lowest star first, since those are what earn the next star.
 | Tester | CI results, untested files, coverage |
 | QA, DevOps, TechOps | CI results |
 | Architect | Import map |
-| SecOps | Dependencies, security alerts |
+| SecOps | Dependencies, security alerts, in its prompt (above) |
 | Performance | Dependencies, bundle size |
 | Accessibility | Pattern checks and token contrast, axe scans, screenshots |
 | Designer | Style pattern checks, screenshots; it may also read SVGs, which the others skip as noise |

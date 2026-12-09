@@ -6,6 +6,7 @@ import { extractJson } from "@/lib/llm/openai-compat";
 import { briefFor, finishedRun, reportSchema, type Finished, type Goal } from "./agent";
 import type { Sentinel } from "./roster";
 import { calibrationSchema, revisionSchema } from "./rubric";
+import { securityPrompt } from "./security";
 
 /**
  * A sentinel audited by a CLI agent. The agent runs in GitHub Actions on a
@@ -18,7 +19,7 @@ const files = z.object({
   files: z.array(z.string()).default([]).describe("The repository paths you actually read."),
 });
 
-const schemaFor = (goal: Goal) =>
+const schemaFor = (goal: Exclude<Goal, { kind: "security" }>) =>
   (goal.kind === "calibrate" ? calibrationSchema : goal.kind === "revise" ? revisionSchema : reportSchema).extend(files.shape);
 
 export function cliAuditPrompt(
@@ -26,7 +27,9 @@ export function cliAuditPrompt(
   repoFullName: string,
   goal: Goal,
   retry?: { answer: string; problem: string },
+  facts: string[] = [],
 ): string {
+  if (goal.kind === "security") return securityPrompt(s, repoFullName, facts, retry);
   return [
     briefFor(s, goal),
     "",

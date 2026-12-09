@@ -12,8 +12,10 @@ import {
   GROUP_INK,
   SENTINELS,
   isUnlocked,
+  nextRun,
   promptFor,
   stepsFor,
+  usesRubric,
   type Sentinel,
 } from "@/lib/sentinels/roster";
 import { SENTINEL_STOPPED, type SentinelState } from "@/lib/sentinels/view";
@@ -421,7 +423,7 @@ function SentinelsView({ c, s, onOpenEpic }: { c: ColonyApi; s: SentinelsApi; on
   const nBusy = summonable.filter((x) => s.states[x.id]?.running).length;
   const summon = (id: string, kind?: AuditKind) => {
     c.sfx("emerge");
-    void s.summon(id, kind ?? (s.states[id]?.rubric ? "audit" : "calibrate"));
+    void s.summon(id, kind ?? nextRun(SENTINELS.find((x) => x.id === id) ?? {}, !!s.states[id]?.rubric));
   };
   const reporting = SENTINELS.find((x) => x.id === reportId);
 
@@ -756,7 +758,7 @@ function Card({
                 )}
               >
                 {!done && <PlayIcon size={10} />}
-                {summonLabel(st)}
+                {summonLabel(x, st)}
               </button>
             )}
           </div>
@@ -877,11 +879,11 @@ function Report({
         ) : (
           <button
             type="button"
-            onClick={() => onSummon(st.rubric ? "audit" : "calibrate")}
+            onClick={() => onSummon(nextRun(x, !!st.rubric))}
             disabled={locked || held}
             className="border-line bg-cream text-ink hover:border-terracotta h-8 shrink-0 rounded-lg border px-3 text-[12px] font-semibold whitespace-nowrap active:scale-[0.96] disabled:opacity-60 max-md:h-11"
           >
-            {locked ? `Lv ${x.unlockLevel}` : summonLabel(st)}
+            {locked ? `Lv ${x.unlockLevel}` : summonLabel(x, st)}
           </button>
         )}
       </div>
@@ -889,7 +891,7 @@ function Report({
       {st.hold && (
         <p className="text-muted m-0 -mt-2 text-[13px] leading-[1.45]">
           {st.hold.key} is still open. Finish or archive it to audit again.
-          You can still recalibrate: that writes a new rubric, not a report.{" "}
+          {usesRubric(x) ? " You can still recalibrate: that writes a new rubric, not a report." : ""}{" "}
           <button
             type="button"
             onClick={() => onOpenEpic(st.hold!.epicId)}
@@ -967,13 +969,15 @@ function Report({
               {st.summary}
             </p>
           </div>
-          <Ladder
-            st={st}
-            now={now}
-            busy={running || locked}
-            onCalibrate={() => onSummon("calibrate")}
-            onEdit={(checkId, note) => void s?.editCheck(x.id, checkId, note)}
-          />
+          {usesRubric(x) && (
+            <Ladder
+              st={st}
+              now={now}
+              busy={running || locked}
+              onCalibrate={() => onSummon("calibrate")}
+              onEdit={(checkId, note) => void s?.editCheck(x.id, checkId, note)}
+            />
+          )}
           {SECTIONS.map((sec) => (
             <Section
               key={sec.key}
@@ -1040,18 +1044,20 @@ function Report({
           <span className="text-muted text-[13px] leading-normal text-pretty">
             {locked
               ? `${x.who} unlocks at colony Lv ${x.unlockLevel}, and counts toward the grade from then.`
-              : st.rubric
+              : !usesRubric(x)
+                ? `${x.who} runs Cloudflare's security audit with Claude Code in GitHub Actions. Stars come from what it confirms: the worst severity sets them. With another agent it scores GitHub's security alerts alone, at most 3 stars. Until then this seat adds zero stars to the grade.`
+                : st.rubric
                 ? `${x.who} has a rubric for this project. Audit to score the code against it; until then this seat adds zero stars to the grade.`
                 : `${x.who} hasn't calibrated on this project yet. Calibrating reads the project and writes the checks each star needs, so every audit after it is scored the same way.`}
           </span>
           <button
             type="button"
-            onClick={() => onSummon(st.rubric ? "audit" : "calibrate")}
+            onClick={() => onSummon(nextRun(x, !!st.rubric))}
             disabled={locked}
             className="bg-anthracite text-on-anthracite inline-flex h-9 disabled:opacity-50 items-center gap-2 self-start rounded-lg px-3.5 text-[13px] font-semibold active:scale-[0.97]"
           >
             <PlayIcon size={12} />
-            {st.rubric ? "Audit" : "Calibrate"} {first}
+            {nextRun(x, !!st.rubric) === "audit" ? "Audit" : "Calibrate"} {first}
           </button>
         </div>
       )}
@@ -1069,9 +1075,9 @@ function Report({
 }
 
 /** What the next summon does: calibrate first, then audit against the rubric. */
-function summonLabel(st: SentinelState): string {
-  if (!st.rubric) return "Calibrate";
-  return st.stars !== null && st.scoredWith ? "Re-audit" : "Audit";
+function summonLabel(x: Sentinel, st: SentinelState): string {
+  if (nextRun(x, !!st.rubric) === "calibrate") return "Calibrate";
+  return st.stars !== null && (st.scoredWith || !usesRubric(x)) ? "Re-audit" : "Audit";
 }
 
 /**

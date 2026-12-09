@@ -25,6 +25,7 @@ import {
 
 export type { Goal } from "./rubric";
 import type { CheckRevision } from "./rubric-fix";
+import { finishedSecurity, SECURITY_NEEDS_CLAUDE } from "./security";
 import { outline } from "./analysis";
 import type { Evidence } from "./gather";
 
@@ -151,6 +152,7 @@ export function finishedReport(rubric: Rubric, r: SentinelReport): Finished {
 
 /** A run's answer as the page stores it, or why it cannot be used. */
 export function finishedRun(goal: Goal, raw: unknown): { ok: true; value: Finished } | { ok: false; problem: string } {
+  if (goal.kind === "security") return finishedSecurity(raw);
   if (goal.kind === "calibrate") {
     const c = calibrationSchema.safeParse(raw);
     if (!c.success) return { ok: false, problem: "The rubric did not match the expected shape." };
@@ -171,6 +173,7 @@ export function finishedRun(goal: Goal, raw: unknown): { ok: true; value: Finish
 
 /** The full brief for the last call: the role, then what this run is for. */
 export function briefFor(s: Sentinel, goal: Goal): string {
+  if (goal.kind === "security") return promptFor(s);
   if (goal.kind === "revise") {
     return `${s.persona} ${s.task} ${REVISE_RULES}\n\n${rubricText(goal.rubric)}\n\nThe check to revise: [${goal.checkId}]. The approved note: ${goal.note}`;
   }
@@ -201,6 +204,9 @@ export type AuditOutcome =
 
 export async function runAudit(config: AgentConfig, run: AuditRun): Promise<AuditOutcome> {
   const { sentinel: s, goal } = run;
+  if (goal.kind === "security") {
+    return { ok: false, error: SECURITY_NEEDS_CLAUDE, usage: { model: config.model ?? SENTINEL_MODEL, tokensIn: 0, tokensOut: 0, costCents: 0 } };
+  }
   const doing = goal.kind === "calibrate" ? "calibrate on" : goal.kind === "revise" ? "revise one check of the rubric for" : "audit";
   const model = config.model ?? SENTINEL_MODEL;
   let usage: Usage = { model, tokensIn: 0, tokensOut: 0, costCents: 0 };
