@@ -48,13 +48,14 @@ export function buildable(factory: Factory): BuildingType[] {
   return (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => !have.has(t));
 }
 
-/** Raises a building with its usual settings, on free ground right of everything in the soil. */
-export function build(factory: Factory, type: BuildingType): Factory {
+/** Raises a building with its usual settings, centred where the ground was tapped. */
+export function build(
+  factory: Factory,
+  type: BuildingType,
+  at: { x: number; y: number },
+): Factory {
   if (!buildable(factory).includes(type)) return factory;
-  const soil = factory.nodes.filter((n) => n.kind !== "pile");
-  const x = soil.length ? Math.max(...soil.map((n) => n.x)) + 220 : 40;
-  const y = soil.length ? Math.min(...soil.map((n) => n.y)) : SOIL_CEILING + 30;
-  return {
+  const raised: Factory = {
     ...factory,
     nodes: [
       ...factory.nodes,
@@ -67,11 +68,12 @@ export function build(factory: Factory, type: BuildingType): Factory {
         prompt: null,
         overrideMinutes: null,
         overrideAttempts: null,
-        x,
-        y,
+        x: 0,
+        y: 0,
       },
     ],
   };
+  return move(raised, type, at.x - PLATE.w / 2, at.y - PLATE.h / 2);
 }
 
 /** Takes a building down, and every trail that touched it. Colonies and piles are not ours to remove. */

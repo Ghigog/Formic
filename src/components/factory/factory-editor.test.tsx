@@ -69,6 +69,16 @@ const panel = (name: string) =>
   within(screen.getByRole("complementary", { name }));
 const world = () => screen.getByTestId("factory-world");
 const plate = (id: string) => world().querySelector(`[data-node="${id}"]`)!;
+const tap = (x: number, y: number) => {
+  fireEvent.pointerDown(world(), { clientX: x, clientY: y });
+  fireEvent.pointerUp(world(), { clientX: x, clientY: y });
+};
+/** Double taps the soil and picks a building from the menu that opens there. */
+const buildAt = (name: string, x = 1300, y = 800) => {
+  tap(x, y);
+  tap(x, y);
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+};
 
 describe("FactoryEditor", () => {
   it("saves nothing until something changes", async () => {
@@ -122,7 +132,11 @@ describe("FactoryEditor", () => {
       { clientX: 0, clientY: 0 },
     );
     fireEvent.pointerMove(world(), { clientX: 300, clientY: 300 });
-    expect(world().querySelector("[data-linking]")).not.toBeNull();
+    const haiku = view.factory.nodes.find((n) => n.id === "pile-haiku")!;
+    // Drawn from the white dot on the plate's right edge, not its middle.
+    expect(world().querySelector("[data-linking]")!.getAttribute("d")).toMatch(
+      new RegExp(`^M${haiku.x + 152} ${haiku.y + 36} `),
+    );
     fireEvent.pointerUp(plate("reviewer"));
     await settle();
     expect(world().querySelector("[data-linking]")).toBeNull();
@@ -194,11 +208,11 @@ describe("FactoryEditor", () => {
 
   it("takes a building down and offers to build it again", async () => {
     render(<FactoryEditor view={view} />);
-    expect(
-      within(screen.getByLabelText("Build")).queryByRole("option", {
-        name: "Reviewers",
-      }),
-    ).toBeNull();
+    tap(1300, 800);
+    tap(1300, 800);
+    expect(screen.queryByRole("menuitem", { name: "Reviewers" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
     open("Reviewers");
     fireEvent.click(
       panel("Reviewers").getByRole("button", { name: "Take down Reviewers" }),
@@ -206,9 +220,7 @@ describe("FactoryEditor", () => {
     await settle();
     expect(last().nodes.some((n) => n.id === "reviewer")).toBe(false);
     expect(screen.queryByRole("complementary")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Build"), {
-      target: { value: "reviewer" },
-    });
+    buildAt("Reviewers");
     await settle();
     expect(last().nodes.some((n) => n.id === "reviewer")).toBe(true);
     expect(
@@ -218,9 +230,7 @@ describe("FactoryEditor", () => {
 
   it("builds a factory-only building with Formic's brief on offer, which runs, so it does not say otherwise", async () => {
     render(<FactoryEditor view={view} />);
-    fireEvent.change(screen.getByLabelText("Build"), {
-      target: { value: "qa" },
-    });
+    buildAt("QA");
     await settle();
     expect(last().nodes.find((n) => n.id === "qa")).toMatchObject({
       type: "qa",
@@ -245,9 +255,7 @@ describe("FactoryEditor", () => {
 
   it("gives a machine no prompt, no capacity and no pile to be fed from", async () => {
     render(<FactoryEditor view={view} />);
-    fireEvent.change(screen.getByLabelText("Build"), {
-      target: { value: "ship" },
-    });
+    buildAt("Ship");
     await settle();
     expect(
       screen.getByRole("group", { name: "Ship, no ants needed" }),
@@ -263,6 +271,22 @@ describe("FactoryEditor", () => {
     expect(
       within(choice).getByRole("option", { name: "Reviewers" }),
     ).toBeInTheDocument();
+  });
+
+  it("builds where the soil was double tapped, and not on one tap or on the grass", async () => {
+    render(<FactoryEditor view={view} />);
+    tap(1300, 800);
+    expect(screen.queryByRole("menu")).toBeNull();
+    tap(1300, 100);
+    tap(1300, 100);
+    expect(screen.queryByRole("menu")).toBeNull();
+    buildAt("QA", 1000, 700);
+    await settle();
+    expect(last().nodes.find((n) => n.id === "qa")).toMatchObject({
+      x: 1000 - 76,
+      y: 700 - 36,
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("offers no way to take down a colony or a pile", () => {

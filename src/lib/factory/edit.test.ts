@@ -17,6 +17,7 @@ import {
   move,
   tune,
 } from "./edit";
+import { PLATE } from "./geometry";
 
 const factory = defaultFactory([{ id: "p1" }, { id: "p2" }], {
   p1: {
@@ -72,8 +73,8 @@ describe("building and demolishing", () => {
       "ship",
       "playtest",
     ]);
-    expect(build(factory, "coders")).toBe(factory);
-    const withQa = build(factory, "qa");
+    expect(build(factory, "coders", { x: 900, y: 500 })).toBe(factory);
+    const withQa = build(factory, "qa", { x: 900, y: 500 });
     expect(node(withQa, "qa")).toMatchObject({
       kind: "building",
       type: "qa",
@@ -100,24 +101,27 @@ describe("building and demolishing", () => {
     expect(demolish(factory, "pile-opus")).toBe(factory);
   });
 
-  it("raises a building with its usual settings on free ground, joined to nothing", () => {
-    const rebuilt = build(demolish(factory, "coders"), "coders");
+  it("raises a building with its usual settings where the ground was tapped, joined to nothing", () => {
+    const rebuilt = build(demolish(factory, "coders"), "coders", {
+      x: 900,
+      y: 500,
+    });
     const coders = node(rebuilt, "coders");
     expect(coders).toMatchObject({
       kind: "building",
       capacity: 13,
       scouts: 1,
       prompt: null,
+      x: 900 - PLATE.w / 2,
+      y: 500 - PLATE.h / 2,
     });
-    expect(coders.x).toBeGreaterThan(
-      Math.max(
-        ...factory.nodes
-          .filter((n) => n.id !== "coders" && n.kind !== "pile")
-          .map((n) => n.x),
-      ),
-    );
     expect(suppliers(rebuilt, "coders")).toEqual([]);
     expect(valid(rebuilt)).toBe(true);
+  });
+
+  it("keeps a building in the soil when the tap was near the grass", () => {
+    const high = build(demolish(factory, "coders"), "coders", { x: 900, y: 0 });
+    expect(node(high, "coders").y).toBe(SOIL_CEILING);
   });
 });
 
