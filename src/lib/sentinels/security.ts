@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AuditPoint, AuditReport } from "@/lib/db/repository";
+import type { SecurityFacts, SecurityList } from "@/lib/vcs/types";
 import type { Sentinel } from "./roster";
 
 /**
@@ -21,6 +22,9 @@ export const SECURITY_SKILL = {
 /** Why a run without Claude Code cannot audit: the skill needs a shell and parallel sub-agents. */
 export const SECURITY_NEEDS_CLAUDE =
   "SecOps runs Cloudflare's security audit, which needs a shell and parallel sub-agents: set Claude Code as the assistant's agent.";
+
+/** Stars a report from GitHub's facts alone can reach: nobody read the code. */
+export const FACTS_ONLY_MAX_STARS = 3;
 
 export const SEVERITIES = ["critical", "high", "medium", "low", "informational"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -143,4 +147,54 @@ export function securityPrompt(
         ]
       : []),
   ].join("\n");
+}
+
+/** GitHub's own severity words on the skill's scale. */
+function severityOf(word: string): Severity {
+  const w = word.toLowerCase();
+  if (w === "critical") return "critical";
+  if (w === "high" || w === "error") return "high";
+  if (w === "medium" || w === "moderate" || w === "warning") return "medium";
+  return "low";
+}
+
+/**
+ * The fallback without Claude Code: no model reads the code, so the report
+ * is GitHub's alerts alone, its stars capped and its summary saying so.
+ */
+export function factsOnlyReport(f: SecurityFacts, branch: string): { stars: number; quote: string; summary: string; report: AuditReport; files: string[] } {
+  const found: Array<{ severity: Severity; point: AuditPoint }> = [];
+  const missing: AuditPoint[] = [{ text: `Full audit not run: ${SECURITY_NEEDS_CLAUDE}`, ref: null }];
+  const likes: AuditPoint[] = [];
+  const add = (severity: Severity, text: string, ref: string | null = null) => found.push({ severity, point: { text: `${cap(severity)}: ${text}`, ref } });
+  const read = <T>(label: string, l: SecurityList<T>, each: (t: T) => void) => {
+    if (!l.ok) return missing.push({ text: `${label} could not be read: ${l.reason}`, ref: null });
+    if (l.items.length === 0) likes.push({ text: `No open ${label.toLowerCase()}.`, ref: null });
+    l.items.forEach(each);
+  };
+  read("Dependabot alerts", f.dependabot, (a) =>
+    add(severityOf(a.severity), `${a.package} (${a.ecosystem}): ${a.summary}${a.fixedIn ? `; fixed in ${a.fixedIn}` : "; no fix yet"}.`, a.manifest),
+  );
+  read("Secret-scanning alerts", f.secrets, (a) =>
+    add("high", `a ${a.type} secret is in the repository, since ${a.createdAt.slice(0, 10)}${a.pushProtectionBypassed ? ", pushed past push protection" : ""}. Revoke it, then close the alert.`),
+  );
+  read("Code-scanning alerts", f.codeScanning, (a) =>
+    add(severityOf(a.severity), `${a.rule} (${a.tool}).`, `${a.path}${a.line ? `:${a.line}` : ""}`),
+  );
+  const dislikes: AuditPoint[] = [];
+  if (f.protection.ok) {
+    if (f.protection.protected) likes.push({ text: `${branch} is protected.`, ref: null });
+    else dislikes.push({ text: `${branch} is not protected: anyone with push access can change it without review.`, ref: null });
+  } else {
+    missing.push({ text: `Branch protection could not be read: ${f.protection.reason}`, ref: null });
+  }
+  found.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  const stars = Math.min(FACTS_ONLY_MAX_STARS, ...found.map((x) => STARS[x.severity]));
+  return {
+    stars,
+    quote: "I only rattled the locks from outside, friend.",
+    summary: `Cloudflare's full audit did not run, so no one read the code: set Claude Code as the assistant's agent for it. These stars come from GitHub's security alerts alone and stop at ${FACTS_ONLY_MAX_STARS}.`,
+    files: [],
+    report: { likes, dislikes, wrong: found.map((x) => x.point), missing },
+  };
 }

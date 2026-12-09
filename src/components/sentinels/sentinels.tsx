@@ -1045,7 +1045,7 @@ function Report({
             {locked
               ? `${x.who} unlocks at colony Lv ${x.unlockLevel}, and counts toward the grade from then.`
               : !usesRubric(x)
-                ? `${x.who} runs Cloudflare's security audit with Claude Code in GitHub Actions. Stars come from what it confirms: the worst severity sets them. Until then this seat adds zero stars to the grade.`
+                ? `${x.who} runs Cloudflare's security audit with Claude Code in GitHub Actions. Stars come from what it confirms: the worst severity sets them. With another agent it scores GitHub's security alerts alone, at most 3 stars. Until then this seat adds zero stars to the grade.`
                 : st.rubric
                 ? `${x.who} has a rubric for this project. Audit to score the code against it; until then this seat adds zero stars to the grade.`
                 : `${x.who} hasn't calibrated on this project yet. Calibrating reads the project and writes the checks each star needs, so every audit after it is scored the same way.`}

@@ -26,7 +26,7 @@ function snapshotWanted(path: string, size: number): boolean {
 }
 import { scoreOf } from "@/lib/colony/game";
 import { isUnlocked, sentinel as findSentinel, stepsFor, usesRubric } from "./roster";
-import { SECURITY_NEEDS_CLAUDE } from "./security";
+import { factsOnlyReport } from "./security";
 import { columnOf } from "@/lib/domain/status";
 import { SENTINEL_STOPPED, sentinelStates, type AppliedFix, type OpenEpics, type SentinelStates, type Shipped } from "./view";
 
@@ -236,9 +236,14 @@ async function run(
       const agent = await sentinelAgent(projectId);
 
       if (agent.kind === "none") return await fail(agent.reason);
-      // The skill needs a shell and parallel sub-agents, which only Claude Code brings here.
+      // The skill needs a shell and parallel sub-agents, which only Claude Code
+      // brings here. Without it, GitHub's alerts alone, capped: no model reads the code.
       if (goal.kind === "security" && agent.kind !== "mock" && (agent.kind !== "cli" || agent.agent.info.cli !== "claude")) {
-        return await fail(SECURITY_NEEDS_CLAUDE);
+        const project = await projectFor(projectId);
+        const { repoToken } = await credentialsForProject(project);
+        await log("Gathering the facts");
+        const facts = await vcs(project.repoFullName, repoToken).security(project.baseBranch);
+        return await repo.finishAudit(audit.id, { status: "done", ...factsOnlyReport(facts, project.baseBranch), model: null });
       }
       if (agent.kind === "cli") {
         // The audit runs in GitHub Actions and finishes when its report comes back.

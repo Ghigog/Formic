@@ -11,7 +11,7 @@ import { resetEnvCache } from "@/lib/secrets/env";
 import { MockVcsClient, STAGING_PREFIX, resetVcs, setVcs } from "@/lib/vcs";
 import { parseCliReport } from "./cli";
 import { SENTINELS } from "./roster";
-import { SECURITY_NEEDS_CLAUDE, SECURITY_SKILL } from "./security";
+import { FACTS_ONLY_MAX_STARS, SECURITY_NEEDS_CLAUDE, SECURITY_SKILL } from "./security";
 import { summonSentinel, sentinelsFor } from "./service";
 
 /** A sentinel audited by a CLI agent, in a GitHub Actions job. */
@@ -232,10 +232,12 @@ describe("the security Sentinel", () => {
     expect(state.report?.missing[0]!.text).toMatch(/^Not confirmed yet: Proxy may trust/);
   });
 
-  it("refuses an agent without sub-agents", async () => {
+  it("falls back to GitHub's alerts alone, capped, for an agent without sub-agents", async () => {
     await setUpSecurity("codex");
     expect(await summonSentinel(PROJECT, secops.id)).toEqual({ ok: true });
-    await vi.waitFor(async () => expect((await sentinelsFor(PROJECT))[secops.id]!.error).toBe(SECURITY_NEEDS_CLAUDE));
+    await vi.waitFor(async () => expect((await sentinelsFor(PROJECT))[secops.id]!.stars).toBe(FACTS_ONLY_MAX_STARS));
+    const state = (await sentinelsFor(PROJECT))[secops.id]!;
+    expect(state.report?.missing[0]!.text).toBe(`Full audit not run: ${SECURITY_NEEDS_CLAUDE}`);
     expect(MockVcsClient.runner().dispatches).toHaveLength(0);
   });
 });

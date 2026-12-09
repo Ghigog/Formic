@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { finishedSecurity, securityStars, type SecurityReport } from "./security";
+import type { SecurityFacts } from "@/lib/vcs/types";
+import { factsOnlyReport, finishedSecurity, securityStars, type SecurityReport } from "./security";
 
 type Finding = SecurityReport["findings"][number];
 const f = (verdict: Finding["verdict"], severity: Finding["severity"]): Finding => ({ verdict, severity, title: "t", ref: null, detail: "d" });
@@ -52,5 +53,40 @@ describe("finishedSecurity", () => {
 
   it("refuses a report of the wrong shape", () => {
     expect(finishedSecurity({ checks: [] })).toMatchObject({ ok: false });
+  });
+});
+
+describe("factsOnlyReport", () => {
+  const none = { ok: true as const, items: [] };
+  const facts = (patch: Partial<SecurityFacts> = {}): SecurityFacts => ({
+    dependabot: none,
+    secrets: none,
+    codeScanning: none,
+    protection: { ok: true, protected: true, requiredChecks: [] },
+    settings: { ok: false, reason: "n/a" },
+    ...patch,
+  });
+
+  it("stops at 3 stars even with nothing open, and says the full audit did not run", () => {
+    const r = factsOnlyReport(facts(), "main");
+    expect(r.stars).toBe(3);
+    expect(r.report.missing[0]!.text).toMatch(/^Full audit not run/);
+    expect(r.summary).toMatch(/no one read the code/);
+  });
+
+  it("drops for the worst open alert, worst first, and lists what could not be read", () => {
+    const r = factsOnlyReport(
+      facts({
+        dependabot: { ok: true, items: [{ package: "lodash", ecosystem: "npm", severity: "critical", summary: "Prototype pollution", manifest: "package-lock.json", fixedIn: "4.17.21" }] },
+        secrets: { ok: true, items: [{ type: "AWS key", createdAt: "2026-11-01T00:00:00Z", pushProtectionBypassed: false }] },
+        codeScanning: { ok: false, reason: "no access" },
+        protection: { ok: true, protected: false, requiredChecks: [] },
+      }),
+      "main",
+    );
+    expect(r.stars).toBe(1);
+    expect(r.report.wrong.map((p) => p.text.split(":")[0])).toEqual(["Critical", "High"]);
+    expect(r.report.missing.map((p) => p.text)).toContain("Code-scanning alerts could not be read: no access");
+    expect(r.report.dislikes[0]!.text).toMatch(/main is not protected/);
   });
 });

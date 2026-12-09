@@ -57,8 +57,9 @@ lowest star first, since those are what earn the next star.
 SecOps has no rubric. It runs Cloudflare's
 [security-audit skill](https://github.com/cloudflare/security-audit-skill),
 pinned by commit in `src/lib/sentinels/security.ts`, with Claude Code in
-GitHub Actions: it needs a shell and parallel sub-agents, so any other
-assistant agent gets a message saying so. Isolated hunters work from a coverage
+GitHub Actions: it needs a shell and parallel sub-agents. With any other
+assistant agent, no model reads the code: the report is GitHub's security
+alerts alone, at most 3 stars, and says the full audit did not run. Isolated hunters work from a coverage
 ledger, a fresh verifier tries to disprove each candidate, and only confirmed
 findings carry a severity. The runner has network and the agent's credential,
 so it is not the sandbox the skill asks for: SecOps reads code and does not
