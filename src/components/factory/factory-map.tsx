@@ -138,7 +138,7 @@ export function FactoryMap({
   } | null>(null);
   // Our own double tap: touch browsers do not reliably send dblclick.
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
-  const viewport = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   /** Never past the map's edges. */
   const fit = useCallback(
     (x: number, y: number) => {
@@ -319,7 +319,7 @@ export function FactoryMap({
   const blades = Math.ceil(size.width / 6);
 
   return (
-    <main ref={viewport} className="relative min-h-0 flex-1 overflow-hidden">
+    <div ref={viewport} className="relative min-h-0 flex-1 overflow-hidden">
       <div
         ref={world}
         data-testid="factory-world"
@@ -511,6 +511,6 @@ export function FactoryMap({
         {onChange && " Drag a plate to move it, its white dot to lay a trail."}
         {onBuildAt && " Double tap the soil to build."}
       </p>
-    </main>
+    </div>
   );
 }

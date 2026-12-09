@@ -24,7 +24,7 @@ import { workedOn } from "@/lib/agents/limit-lift";
 import { hold, RECHECK_MS, recheckReason, resetRechecks } from "@/lib/board/recheck";
 import { specChanged } from "@/lib/pm/recheck";
 import { connect, defaultFactory } from "@/lib/domain/factory";
-import { build, tune } from "@/lib/factory/edit";
+import { build, carriers, tune } from "@/lib/factory/edit";
 import { localUser } from "@/lib/auth/user";
 import { noteTexts } from "@/lib/coder/notes";
 
@@ -848,6 +848,43 @@ describe("two busy boards sharing the Coders building of one factory", () => {
       expect((await repo.boardCards(projectId)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
       expect((await repo.assistantMessages(projectId)).messages.flatMap((m) => m.proposals)).toEqual([]);
     }
+    coder.release();
+  });
+
+  it("gives each board its own room once a second Coders stands for the other", async () => {
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer: new ApprovingReviewer(), showcase: new MockShowcaseAgent() });
+    const repo = repository();
+    const second = await repo.ensureProject({ ownerId: null, repoFullName: "acme/second", baseBranch: "main" });
+    for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
+
+    // Both carry the same agent, but the other board's trail runs to a Coders of its own.
+    const worker = await savePreset({ name: "worker", provider: "anthropic", model: "m", prompt: "x" });
+    let map = defaultFactory([{ id: PROJECT }, { id: second.id }], {
+      [PROJECT]: { in_progress: worker.id },
+      [second.id]: { in_progress: worker.id },
+    });
+    map = build(map, "coders", { x: 900, y: 700 });
+    const trail = map.trails.find((t) => t.to === "coders" && t.from === `pile-${worker.id}`)!;
+    map = carriers(map, trail.id, [PROJECT]);
+    map = connect(map, `pile-${worker.id}`, "coders-2", "to-coders-2", second.id);
+    map = tune(tune(map, "coders", { capacity: 5 }), "coders-2", { capacity: 5 });
+    await repo.saveFactory((await localUser()).id, map);
+
+    const queue = async (projectId: string, prefix: string) => {
+      const epic = await repo.createEpic({ projectId, title: "E", rawRequest: "r", position: 50 });
+      const [t] = await repo.createTickets([{ epicId: epic.id, key: `${prefix}-1`, title: "t", description: "d", acceptanceCriteria: ["c"], fileScope: [`src/lib/${prefix}`], size: "M" as const, storyPoints: 5, position: 1, dependsOnKeys: [] }]);
+      await repo.updateTicket(t!.id, { status: "queued" });
+      return t!.id;
+    };
+    const ours = await queue(PROJECT, "SA");
+    const theirs = await queue(second.id, "SB");
+
+    // 5 of 5 points on each: neither waits on the other's.
+    await startQueued(PROJECT);
+    await startQueued(second.id);
+    expect((await repo.cardById(ours))!.status).toBe("running");
+    expect((await repo.cardById(theirs))!.status).toBe("running");
     coder.release();
   });
 

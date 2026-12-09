@@ -135,7 +135,9 @@ describe("a board on a saved factory", () => {
     const factory = defaultFactory([{ id: PROJECT }], {
       [PROJECT]: { done: pm.id },
     });
-    await save(tune(factory, "summary", { prompt: "Lead with the demo link." }));
+    await save(
+      tune(factory, "summary", { prompt: "Lead with the demo link." }),
+    );
 
     const config = await agentConfigFor(PROJECT, "done");
     expect(config).toMatchObject({ model: "claude-pm" });

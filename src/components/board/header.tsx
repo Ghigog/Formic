@@ -24,12 +24,15 @@ export function BoardHeader({
   repoFullName,
   account,
   assistant,
+  factory,
 }: {
   projectName: string;
   repoFullName: string;
   account?: Account;
   /** The board's assistant. Omitted, the header has no ask box. */
   assistant?: AssistantControls;
+  /** Whether the factory covers the board, and the way to flip it. */
+  factory?: { open: boolean; onToggle: () => void };
 }) {
   const [, repo] = repoFullName.split("/");
   const [picker, setPicker] = useState(false);
@@ -46,7 +49,7 @@ export function BoardHeader({
   return (
     <>
       {/* Desktop */}
-      <header className="border-line bg-card relative z-[2] hidden h-16 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(160px,clamp(240px,40vw,520px))_minmax(max-content,1fr)] items-center gap-6 border-b px-8 md:grid">
+      <header className="border-line bg-card relative z-[41] hidden h-16 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(160px,clamp(240px,40vw,520px))_minmax(max-content,1fr)] items-center gap-6 border-b px-8 md:grid">
         <div className="flex min-w-0 items-center gap-4">
           <div className="relative shrink-0">
             <LogoButton
@@ -77,7 +80,7 @@ export function BoardHeader({
 
         <div className="flex shrink-0 items-center justify-end gap-4 justify-self-end">
           <ColonyHeaderStats />
-          {account && <AccountMenu account={account} />}
+          {account && <AccountMenu account={account} factory={factory} />}
         </div>
       </header>
 
@@ -104,7 +107,7 @@ export function BoardHeader({
         )}
         <div className="min-w-0 flex-grow" />
         <ColonyMobileStats />
-        {account && <AccountMenu account={account} />}
+        {account && <AccountMenu account={account} factory={factory} />}
       </header>
     </>
   );

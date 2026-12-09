@@ -9,7 +9,7 @@ import {
   GARDEN_FLOOR,
   SOIL_CEILING,
   build,
-  buildable,
+  freshBuildingId,
   carriers,
   cut,
   demolish,
@@ -62,17 +62,8 @@ describe("moving things", () => {
 });
 
 describe("building and demolishing", () => {
-  it("offers the buildings not yet standing, and never a second of one that is", () => {
-    expect(buildable(factory)).toEqual([
-      "stakeholder",
-      "design",
-      "qa",
-      "evaluation",
-      "gate",
-      "ship",
-      "playtest",
-    ]);
-    expect(build(factory, "coders", { x: 900, y: 500 })).toBe(factory);
+  it("builds any kind, a second of one numbered so every id stays its own", () => {
+    expect(freshBuildingId(factory, "qa")).toBe("qa");
     const withQa = build(factory, "qa", { x: 900, y: 500 });
     expect(node(withQa, "qa")).toMatchObject({
       kind: "building",
@@ -80,8 +71,10 @@ describe("building and demolishing", () => {
       capacity: 13,
       prompt: null,
     });
-    expect(buildable(withQa)).not.toContain("qa");
-    expect(valid(withQa)).toBe(true);
+    const twoCoders = build(withQa, "coders", { x: 900, y: 800 });
+    expect(node(twoCoders, "coders-2")).toMatchObject({ type: "coders" });
+    expect(freshBuildingId(twoCoders, "coders")).toBe("coders-3");
+    expect(valid(twoCoders)).toBe(true);
   });
 
   it("takes a building down with every trail that touched it", () => {
@@ -92,7 +85,6 @@ describe("building and demolishing", () => {
     ).toBe(false);
     expect(without.trails.length).toBe(factory.trails.length - 4);
     expect(valid(without)).toBe(true);
-    expect(buildable(without)[0]).toBe("coders");
   });
 
   it("never takes down a colony or a pile", () => {

@@ -512,6 +512,28 @@
   }
 }
 
+@keyframes factorySlideUp {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.factory-sheet {
+  animation: factorySlideUp 320ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .factory-sheet {
+    animation: none;
+  }
+  @keyframes factorySlideUp {
+    from,
+    to {
+      transform: none;
+    }
+  }
+}
+
 @keyframes pmBadgePop {
   from {
     transform: scale(0.6);

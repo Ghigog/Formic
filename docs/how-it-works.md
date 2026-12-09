@@ -128,10 +128,12 @@ In local mode, a column with no agent runs Claude on the server's
 
 ### The factory
 
-`/factory` (account menu) opens once three of your projects reach Lv 30. It
-draws your boards as one map: a colony per project, a pile per saved agent, a
-building per stage (Product, Architect, Coders, Reviewers) and the trails
-between them. Until you change it, nothing about your boards changes.
+Factory in the account menu slides the map up over the board (Board in the
+same menu goes back); it opens once three of your projects reach Lv 30. It
+draws your boards as one map: a colony per project, a pile per saved agent,
+buildings for the stages (Product, Architect, Coders, Reviewers) and the trails
+between them. Double tap the soil to build any kind, as many as you like: a
+project's work goes to the building of a stage its trail reaches. Until you change it, nothing about your boards changes.
 
 Once you save a map, it decides for every project on it:
 

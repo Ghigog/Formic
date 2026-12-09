@@ -206,13 +206,8 @@ describe("FactoryEditor", () => {
     ).toBe(true);
   });
 
-  it("takes a building down and offers to build it again", async () => {
+  it("takes a building down and builds it again", async () => {
     render(<FactoryEditor view={view} />);
-    tap(1300, 800);
-    tap(1300, 800);
-    expect(screen.queryByRole("menuitem", { name: "Reviewers" })).toBeNull();
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
     open("Reviewers");
     fireEvent.click(
       panel("Reviewers").getByRole("button", { name: "Take down Reviewers" }),
@@ -285,6 +280,44 @@ describe("FactoryEditor", () => {
     expect(last().nodes.find((n) => n.id === "qa")).toMatchObject({
       x: 1000 - 76,
       y: 700 - 36,
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("builds a second Coders beside the first", async () => {
+    render(<FactoryEditor view={view} />);
+    buildAt("Coders");
+    await settle();
+    expect(
+      last().nodes.filter((n) => n.kind === "building" && n.type === "coders"),
+    ).toHaveLength(2);
+    expect(
+      screen.getByRole("complementary", { name: "Coders" }),
+    ).toBeInTheDocument();
+  });
+
+  it("filters the build menu as you type, and Enter builds the top one", async () => {
+    render(<FactoryEditor view={view} />);
+    tap(1300, 800);
+    tap(1300, 800);
+    const find = screen.getByLabelText("Find a building");
+    expect(find).toHaveFocus();
+    fireEvent.change(find, { target: { value: "rev" } });
+    expect(screen.getAllByRole("menuitem").map((b) => b.textContent)).toEqual([
+      "Reviewers",
+    ]);
+    fireEvent.keyDown(find, { key: "Enter" });
+    await settle();
+    expect(last().nodes.some((n) => n.id === "reviewer-2")).toBe(true);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes the build menu on Escape", () => {
+    render(<FactoryEditor view={view} />);
+    tap(1300, 800);
+    tap(1300, 800);
+    fireEvent.keyDown(screen.getByLabelText("Find a building"), {
+      key: "Escape",
     });
     expect(screen.queryByRole("menu")).toBeNull();
   });

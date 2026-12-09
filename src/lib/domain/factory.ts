@@ -350,10 +350,29 @@ export function reconcile(
   return { nodes, trails };
 }
 
+/** Of the buildings that pass `fits`, the first `projectId` brings an agent to, with that agent. */
+function suppliedBy(
+  factory: Factory,
+  projectId: string,
+  fits: (b: Building) => boolean,
+): { buildings: Building[]; building?: Building; presetId?: string } {
+  const buildings = factory.nodes.filter(
+    (n): n is Building => n.kind === "building" && fits(n),
+  );
+  for (const building of buildings) {
+    const s = suppliers(factory, building.id).find(
+      (x) => x.projectId === projectId,
+    );
+    if (s) return { buildings, building, presetId: s.presetId };
+  }
+  return { buildings };
+}
+
 /**
- * The building that does a column's work and the agent `projectId` brings
- * to it: no building when none stands, no agent when the project has no
- * trail to it. Null for a column no kind of building does.
+ * The building that does a column's work for `projectId` and the agent it
+ * brings there: of several, the one it has a trail to. No building when none
+ * stands, no agent when the project has no trail to one. Null for a column no
+ * kind of building does.
  */
 export function stageOf(
   factory: Factory,
@@ -361,31 +380,26 @@ export function stageOf(
   column: ColumnId,
 ): { building: Building | null; presetId: string | null } | null {
   if (!BUILDING_TYPES.some((t) => BUILDINGS[t].column === column)) return null;
-  const building =
-    factory.nodes.find(
-      (n): n is Building =>
-        n.kind === "building" && BUILDINGS[n.type].column === column,
-    ) ?? null;
-  const supplier = building
-    ? suppliers(factory, building.id).find((s) => s.projectId === projectId)
-    : undefined;
-  return { building, presetId: supplier?.presetId ?? null };
+  const found = suppliedBy(
+    factory,
+    projectId,
+    (b) => BUILDINGS[b.type].column === column,
+  );
+  return {
+    building: found.building ?? found.buildings[0] ?? null,
+    presetId: found.presetId ?? null,
+  };
 }
 
-/** The agent `projectId` carries to the one building of a kind, or null when none stands or no trail reaches it. */
+/** The building of a kind `projectId` carries an agent to, with that agent; null when no trail reaches one. */
 export function stationOf(
   factory: Factory,
   projectId: string,
   type: BuildingType,
 ): { building: Building; presetId: string } | null {
-  const building = factory.nodes.find(
-    (n): n is Building => n.kind === "building" && n.type === type,
-  );
-  const supplier = building
-    ? suppliers(factory, building.id).find((s) => s.projectId === projectId)
-    : undefined;
-  return building && supplier
-    ? { building, presetId: supplier.presetId }
+  const found = suppliedBy(factory, projectId, (b) => b.type === type);
+  return found.building && found.presetId
+    ? { building: found.building, presetId: found.presetId }
     : null;
 }
 
