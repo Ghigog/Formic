@@ -90,6 +90,9 @@ export function AccountMenu({ account }: { account: Account }) {
           <a role="menuitem" href="/settings" className={item}>
             Settings
           </a>
+          <a role="menuitem" href="/factory" className={item}>
+            Factory
+          </a>
           {/* On the board the tour starts here; anywhere else the link goes to the board, where it plays. */}
           <Link
             role="menuitem"

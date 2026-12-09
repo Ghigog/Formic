@@ -4,6 +4,7 @@ import { MemoryRepository } from "./memory-repository";
 import { PrismaRepository } from "./prisma-repository";
 import { prisma } from "./client";
 import { tokensByStay } from "@/lib/kpi/tokens";
+import { defaultFactory } from "@/lib/domain/factory";
 import { readFileSync } from "node:fs";
 import type { CreateTicketInput, Repository, Rubric } from "./repository";
 
@@ -40,6 +41,24 @@ function contract(name: string, make: () => Repository) {
       expect([...(await repo.openedAtByProject(user.id)).keys()]).toEqual([project.id]);
       const other = await repo.upsertUser({ githubId: Math.floor(Math.random() * 2 ** 31), login: `u${randomUUID()}`, name: null, avatarUrl: null });
       expect((await repo.openedAtByProject(other.id)).size).toBe(0);
+    });
+
+    it("keeps each person's factory whole, replaces it on save, and drops it with the person", async () => {
+      const user = await repo.upsertUser({ githubId: Math.floor(Math.random() * 2 ** 31), login: `u${randomUUID()}`, name: null, avatarUrl: null });
+      const other = await repo.upsertUser({ githubId: Math.floor(Math.random() * 2 ** 31), login: `u${randomUUID()}`, name: null, avatarUrl: null });
+      expect(await repo.factory(user.id)).toBeNull();
+
+      const first = defaultFactory([{ id: "p1" }], { p1: { backlog: "a1", in_progress: "a2" } });
+      await repo.saveFactory(user.id, first);
+      expect(await repo.factory(user.id)).toEqual(first);
+      expect(await repo.factory(other.id)).toBeNull();
+
+      const moved = { ...first, nodes: first.nodes.map((n) => (n.id === "coders" ? { ...n, x: 900, capacity: 21 } : n)) };
+      await repo.saveFactory(user.id, moved);
+      expect(await repo.factory(user.id)).toEqual(moved);
+
+      await repo.deleteUser(user.id);
+      expect(await repo.factory(user.id)).toBeNull();
     });
 
     it("keeps playtest sessions, their notes, and which are still open", async () => {

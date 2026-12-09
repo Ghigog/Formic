@@ -213,13 +213,15 @@ PM chat          pmBadgePop 200ms (unread badge on the PM's button, once, when t
 Timeline         tlStripe, tlPing 1.8s
 Requests         reqFade, reqPop, reqSlideDown
 Sentinels        sentinelScan, sentinelBob, sentinelLine, sentinelFade, auditSweep
+Factory          factoryWalk 3s+ (an ant along its trail, 36px a second), factorySway 1.8-3s (grass)
 ```
 
 One-shot transitions run 150-460ms, `ease-out`. Loops are the ones that run `infinite`: clayPulse,
 dotPulse, trailPulse, readyGlow, ant-march, the guide ant (guideAntIdle, guideAntLegsA,
 guideAntLegsB, guideAntBob, guideAntTalk), the four dig scrolls, bellGlint, tlStripe, tlPing,
-sentinelBob and sentinelScan. They run 0.19-2.6s, `ease-in-out` (`linear` for scrolls, marches
-and tlStripe; `ease-out` for tlPing).
+sentinelBob, sentinelScan, factoryWalk and factorySway. They run 0.19-3s (factoryWalk as long as
+its trail), `ease-in-out` (`linear` for scrolls, marches, tlStripe and factoryWalk; `ease-out`
+for tlPing).
 
 **Reduced motion.** Every keyframe is switched off or flattened under
 `@media (prefers-reduced-motion: reduce)`.
@@ -375,6 +377,21 @@ Tours run once each, in order (login, pick, board), and the rest on first visit 
 (settings, timeline, sentinels, sentinel-report, colony). "Guided tours" in Settings replays them.
 Text is short, in the ant's voice, and mutters through the `syllable` cue. Under reduced motion the
 ant jumps rather than walks.
+
+**Factory.** Page at `/factory`, opened from the account menu once three projects reach Lv 30.
+A map that pans by dragging: a 210px sky in `--cream` holds each agent's pile of white balls, and
+the tour's soil below holds each project's colony and the buildings. Each stands on a 152×72
+plate (name, then one mono line) under an isometric drawing in two browns
+(`src/lib/factory/art.ts`). Trails are dotted white; each project's ants walk its trails in its
+own colour, carrying a white ball away from a pile. A building over its capacity gets an orange
+border. Under reduced motion the ants stand still on their trails.
+Editing: drag a plate to move it (piles stay in the sky, the rest in the soil); drag the white
+dot on its right edge onto another plate to lay a trail; press a plate to open its panel (320px
+on the right, a bottom sheet up to 60dvh on phones) with a building's capacity, scouts, prompt
+(and, on Coders, a limit override), its trails, and "Take down". The map saves itself 600ms after the last
+change and says so in a status chip top left, beside "Build…" when a building is missing.
+A building with no board column reads "Factory only" in place of a count, and a machine (Approve
+gate, Ship, Playtest) "No ants needed"; a machine's panel has no prompt or capacity.
 
 **Settings.** Page at `/settings`, a single column of cards (`bg-card`, 1px border, 12px radius,
 16px padding), each with an 11px upper-case label title: GitHub, Auto-merge, Auto-escalation,

@@ -227,6 +227,18 @@ How you would have written the code is not a reason to hold a change up. Then do
 Red CI is never approved.`;
 
 /**
+ * The Reviewer's brief on a board whose factory has a QA building after it:
+ * it reads the diff, and running the suite and judging red CI is QA's.
+ */
+export const REVIEWER_BEFORE_QA_BRIEF = REVIEWER_BRIEF.replace(
+  /^- Fix: .*$/m,
+  "- Fix: something small is wrong in the code, such as a missed edge case or a small visual flaw. Fix its cause inside the file scope. A failing test or red CI is not yours to fix: say what you saw and leave it to QA.",
+).replace(
+  "Red CI is never approved.",
+  "A QA Agent runs the whole suite and uses the product after you, and nothing ships that it has not passed. Judge the diff: intent, the main path and feel.",
+);
+
+/**
  * Engineering practices every agent works to, whatever its prompt says.
  * Defaults with judgment, not rules: each is worth applying only where it
  * makes the code simpler to understand and change, and a repository's own
@@ -350,9 +362,11 @@ export const REVIEWER_AUDIT_RULE = `When the ticket cites a check from a sentine
 /** Coder and Reviewer briefs get the enforced rules and the practices appended. */
 export function withCodingRules(
   brief: string,
-  role: "coder" | "reviewer",
+  role: "coder" | "reviewer" | "qa",
   options: { spike?: boolean } = {},
 ): string {
+  // QA changes no product code, so the rules about writing it are not its own.
+  if (role === "qa") return `${brief.trim()}\n\n${HANDOFF_RULE}`;
   const rules = codingRules(
     role === "coder"
       ? `${CODER_DESIGN_RULE}\n- ${CODER_SCOPE_RULE}\n- ${FOLLOW_UP_RULE} Put each in finish's follow_ups.\n- ${RUBRIC_FIX_RULE} Put each in finish's rubric_fixes.`

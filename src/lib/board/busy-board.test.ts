@@ -23,6 +23,10 @@ import { whyItFailed } from "@/lib/runner/runner";
 import { workedOn } from "@/lib/agents/limit-lift";
 import { hold, RECHECK_MS, recheckReason, resetRechecks } from "@/lib/board/recheck";
 import { specChanged } from "@/lib/pm/recheck";
+import { connect, defaultFactory } from "@/lib/domain/factory";
+import { build, tune } from "@/lib/factory/edit";
+import { localUser } from "@/lib/auth/user";
+import { noteTexts } from "@/lib/coder/notes";
 
 /**
  * A busy board, end to end: several tickets overlapping, a merge, and a
@@ -776,4 +780,169 @@ describe("a changed spec", () => {
     expect(cards.filter((c) => c.kind === "ticket" && c.status === "blocked").map((c) => c.key)).toEqual([]);
     expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
   }
+});
+
+describe("two busy boards sharing the Coders building of one factory", () => {
+  it("fills the building across both, makes the rest wait with the reason, and starts them as room frees, asking the person nothing", async () => {
+    const coder = new GatedCoder();
+    setAgents({
+      product: new MockProductAgent(),
+      architect: new MockArchitectAgent(),
+      coder,
+      reviewer: new ApprovingReviewer(),
+      showcase: new MockShowcaseAgent(),
+    });
+    const repo = repository();
+    const second = await repo.ensureProject({ ownerId: null, repoFullName: "acme/second", baseBranch: "main" });
+    for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
+
+    // One map: both projects carry the same agent to a Coders building that holds 5 points.
+    const worker = await savePreset({ name: "worker", provider: "anthropic", model: "m", prompt: "x" });
+    const map = defaultFactory([{ id: PROJECT }, { id: second.id }], {
+      [PROJECT]: { in_progress: worker.id },
+      [second.id]: { in_progress: worker.id },
+    });
+    await repo.saveFactory((await localUser()).id, tune(map, "coders", { capacity: 5 }));
+
+    const ticketsOn = async (projectId: string, points: number[], prefix: string) => {
+      const epic = await repo.createEpic({ projectId, title: "E", rawRequest: "r", position: 50 });
+      const made = await repo.createTickets(
+        points.map((storyPoints, i) => ({ epicId: epic.id, key: `${prefix}-${i + 1}`, title: "t", description: "d", acceptanceCriteria: ["c"], fileScope: [`src/lib/${prefix}${i}`], size: "M" as const, storyPoints, position: i + 1, dependsOnKeys: [] })),
+      );
+      for (const t of made) await repo.updateTicket(t.id, { status: "queued" });
+      return made.map((t) => t.id);
+    };
+    const [first, big] = await ticketsOn(PROJECT, [3, 8], "FA");
+    const [theirs] = await ticketsOn(second.id, [3], "FB");
+    const card = async (id: string) => (await repo.cardById(id))!;
+    const full = "Coders is full: 3 of 5 points in use across the projects that share it.";
+
+    // 3 of 5 points start. Neither the 8 on this board nor the 3 on the other fits beside it.
+    await startQueued(PROJECT);
+    expect((await card(first!)).status).toBe("running");
+    expect(await card(big!)).toMatchObject({ status: "queued", blockedReason: full });
+    expect(await card(theirs!)).toMatchObject({ status: "queued", blockedReason: full });
+
+    // Asking again on the other board changes nothing: the room is one room.
+    await startQueued(second.id);
+    expect(await card(theirs!)).toMatchObject({ status: "queued", blockedReason: full });
+
+    // The first goes to review on this board. That frees the building for the other
+    // board's ticket too, with no pass asked for there; the 8 would not fit beside it.
+    await until(async () => coder.started.includes("FA-1"), "the first agent to start");
+    await repo.updateTicket(first!, { status: "review" });
+    await startQueued(PROJECT);
+    const running = [await card(big!), await card(theirs!)].filter((c) => c.status === "running");
+    expect(running).toHaveLength(1);
+    expect(running[0]!.blockedReason).toBeNull();
+
+    // A ticket bigger than the whole building still gets built: alone, once it is empty.
+    await until(async () => coder.started.length === 2, "the second agent to start");
+    await repo.updateTicket(running[0]!.id, { status: "review" });
+    await startQueued(second.id);
+    await startQueued(PROJECT);
+    expect([(await card(big!)).status, (await card(theirs!)).status]).not.toContain("queued");
+
+    // Nothing landed on the person, on either board.
+    for (const projectId of [PROJECT, second.id]) {
+      expect((await repo.boardCards(projectId)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
+      expect((await repo.assistantMessages(projectId)).messages.flatMap((m) => m.proposals)).toEqual([]);
+    }
+    coder.release();
+  });
+
+  it("leaves a board with no trail to Coders to its own colony, and a board with no saved map as it was", async () => {
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer: new ApprovingReviewer(), showcase: new MockShowcaseAgent() });
+    const repo = repository();
+    for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 50 });
+    const [a, b] = await repo.createTickets(
+      [8, 8].map((storyPoints, i) => ({ epicId: epic.id, key: `N-${i + 1}`, title: "t", description: "d", acceptanceCriteria: ["c"], fileScope: [`src/lib/n${i}`], size: "M" as const, storyPoints, position: i + 1, dependsOnKeys: [] })),
+    );
+
+    // A saved map whose Coders building this project brings nothing to: 16 points start, as today.
+    const map = tune(defaultFactory([{ id: PROJECT }], {}), "coders", { capacity: 5 });
+    await repo.saveFactory((await localUser()).id, map);
+    for (const t of [a!, b!]) await repo.updateTicket(t.id, { status: "queued" });
+    await startQueued(PROJECT);
+    expect((await repo.cardById(a!.id))!.status).toBe("running");
+    expect((await repo.cardById(b!.id))!.status).toBe("running");
+    coder.release();
+  });
+});
+
+describe("a busy board whose factory has a QA building", () => {
+  /** A ticket in review on green CI, on a board that carries a model to the Reviewers and, when asked, to QA. */
+  async function seed(options: { qa: boolean }) {
+    const repo = repository();
+    await repo.setAutoMerge(PROJECT, true);
+    for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
+    const worker = await savePreset({ name: "worker", provider: "anthropic", model: "m", prompt: "" });
+    let map = build(defaultFactory([{ id: PROJECT }], { [PROJECT]: { in_progress: worker.id, in_review: worker.id } }), "qa");
+    if (options.qa) map = connect(map, `pile-${worker.id}`, "qa", "to-qa");
+    await repo.saveFactory((await localUser()).id, map);
+
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 60 });
+    const [ticket] = await repo.createTickets([
+      { epicId: epic.id, key: "Q-1", title: "Save button", description: "d", acceptanceCriteria: ["c"], fileScope: ["src/lib/q"], size: "M", position: 1, dependsOnKeys: [] },
+    ]);
+    const pull = await vcs.openPullRequest({ headBranch: "q-1", baseBranch: "main", title: "Q-1", body: "" });
+    const head = MockVcsClient.setChecks(pull.number, "success");
+    await repo.updateTicket(ticket!.id, { status: "review", stage: 6, prNumber: pull.number, branchName: "q-1" });
+
+    // One agent stands in for both: who it is on each call is read off the ticket.
+    const calls: string[] = [];
+    const verdicts: Array<string | null> = [];
+    const reviewer: ReviewerAgent = {
+      async review() {
+        calls.push((await repo.ticketDetail(ticket!.id))!.qaHead ? "qa" : "review");
+        const sendBack = verdicts.shift() ?? null;
+        return { ok: true, value: { summary: "ok", detail: "saw it work", verifiedWith: null, sendBack, followUps: [] }, usage: NO_USAGE };
+      },
+    };
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer, showcase: new MockShowcaseAgent() });
+    const detail = async () => (await repo.ticketDetail(ticket!.id))!;
+    return { repo, pull, head, calls, verdicts, coder, detail };
+  }
+
+  it("has QA test an approved change before it merges, and merges it once QA passes, asking the person nothing", async () => {
+    const { repo, pull, head, calls, detail } = await seed({ qa: true });
+
+    await reviewPullRequest(PROJECT, pull.number, head);
+    await until(async () => (await detail()).status === "merged", "Q-1 merged");
+
+    // Reviewed once, tested once, in that order; neither was asked twice.
+    expect(calls).toEqual(["review", "qa"]);
+    expect(await detail()).toMatchObject({ reviewedSha: head, qaSha: head, qaHead: null });
+    expect((await repo.boardCards(PROJECT)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
+    expect((await repo.assistantMessages(PROJECT)).messages.flatMap((m) => m.proposals)).toEqual([]);
+  });
+
+  it("does not merge what QA sends back: it goes to the Coder with QA's finding, and both passes are owed again", async () => {
+    const { pull, head, calls, verdicts, coder, detail, repo } = await seed({ qa: true });
+    verdicts.push(null, "Tapping Save does nothing: expected a toast, saw none.");
+
+    await reviewPullRequest(PROJECT, pull.number, head);
+    await until(async () => coder.started.includes("Q-1"), "the Coder to take Q-1 back");
+
+    expect(calls).toEqual(["review", "qa"]);
+    expect((await vcs.pullRequest(pull.number)).merged).toBe(false);
+    expect(await detail()).toMatchObject({ status: "running", reviewedSha: null, qaSha: null, qaHead: null });
+    const notes = (await noteTexts(PROJECT, (await detail()).id)).join("\n");
+    expect(notes).toContain("Sent back by QA: Tapping Save does nothing: expected a toast, saw none.");
+    expect((await repo.boardCards(PROJECT)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
+    coder.release();
+  });
+
+  it("merges on the review alone when the board carries nothing to the QA building", async () => {
+    const { pull, head, calls, detail } = await seed({ qa: false });
+
+    await reviewPullRequest(PROJECT, pull.number, head);
+    await until(async () => (await detail()).status === "merged", "Q-1 merged");
+
+    expect(calls).toEqual(["review"]);
+    expect(await detail()).toMatchObject({ qaSha: null, qaHead: null });
+  });
 });

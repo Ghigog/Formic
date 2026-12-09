@@ -7,7 +7,8 @@ import { formatReset } from "./limits";
 import { DEFAULT_ALLOWANCE_WINDOW_DAYS } from "@/lib/domain/limit-settings";
 import { OUT_OF_USAGE_PHRASE } from "@/lib/domain/notice";
 import { COLUMN_LABELS, type ColumnId } from "@/lib/domain/status";
-import { SHOWCASE_BRIEF } from "./prompts";
+import { REVIEWER_BEFORE_QA_BRIEF, SHOWCASE_BRIEF } from "./prompts";
+import { stageFor, stationFor } from "@/lib/factory/stage";
 import { secretNameFor } from "@/lib/domain/providers";
 import { hintFor, open, seal } from "@/lib/secrets/vault";
 import {
@@ -234,10 +235,16 @@ function envKey(id: ProviderId): string | null {
  * on its own template (src/lib/coder/scouts.ts). Async-local, so it reaches
  * every lookup the run makes and nothing else.
  */
-const columnPreset = new AsyncLocalStorage<{ column: ColumnId; presetId: string }>();
+const columnPreset = new AsyncLocalStorage<{ column: ColumnId; presetId: string; brief?: string | null; qa?: boolean }>();
 
-export function withColumnPreset<T>(column: ColumnId, presetId: string | null, work: () => T): T {
-  return presetId ? columnPreset.run({ column, presetId }, work) : work();
+export function withColumnPreset<T>(
+  column: ColumnId,
+  presetId: string | null,
+  work: () => T,
+  /** The brief the replacement works to instead of its own, and whether it is the factory's QA. */
+  as: { brief?: string | null; qa?: boolean } = {},
+): T {
+  return presetId ? columnPreset.run({ column, presetId, ...as }, work) : work();
 }
 
 /**
@@ -263,8 +270,12 @@ async function slotPreset(projectId: string, slot: ColumnId | "assistant", chose
   const boards = async () =>
     slot === "assistant" ? repo.assistantAgent(projectId) : ((await repo.columnAgents(projectId))[slot] ?? null);
   if (!keys.member) {
-    const presetId = chosen ?? (await boards());
-    return presetId ? repo.presetForRun(presetId) : null;
+    // Once the owner has saved a factory, its trails say which agent a
+    // column runs and its building may bring its own brief.
+    const stage = slot === "assistant" || chosen ? null : await stageFor(projectId, slot);
+    const presetId = chosen ?? (stage ? stage.presetId : await boards());
+    const found = presetId ? await repo.presetForRun(presetId) : null;
+    return found && { ...found, brief: stage?.building?.prompt ?? null };
   }
   // A choice the member may not run (the owner's scout agent, unshared)
   // gives way to their own, rather than leaving them with none.
@@ -292,7 +303,10 @@ async function resolveColumn(projectId: string, column: ColumnId): Promise<Resol
     const limited = limitReason(found.preset, COLUMN_LABELS[column]);
     if (limited) return { kind: "limited", reason: limited };
     const provider = found.preset.provider;
-    const ownBrief = found.preset.prompt.trim();
+    const replaced = override?.column === column ? override : undefined;
+    const ownBrief = (replaced?.brief || ("brief" in found && found.brief) || found.preset.prompt).trim();
+    // With a QA building after it, the Reviewer judges the diff and leaves the tests to QA.
+    const beforeQa = column === "in_review" && !replaced && !ownBrief && (await stationFor(projectId, "qa")) !== null;
     return {
       kind: "configured",
       presetId: found.preset.id,
@@ -305,7 +319,8 @@ async function resolveColumn(projectId: string, column: ColumnId): Promise<Resol
         brief:
           column === "done"
             ? `${SHOWCASE_BRIEF}${ownBrief ? `\n\nThe person's instructions for you:\n${ownBrief}` : ""}`
-            : ownBrief || undefined,
+            : ownBrief || (beforeQa ? REVIEWER_BEFORE_QA_BRIEF : undefined),
+        ...(replaced?.qa ? { qa: true } : {}),
         secretName: found.preset.secretName ?? null,
         // A key sealed under a secret that has since changed cannot be
         // opened; the agent then reports it has no key, which is the fix.

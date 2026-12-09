@@ -32,6 +32,10 @@ beforeEach(() => {
   setVcs(vcs);
 });
 
+// The mock GitHub drives the next review itself, in the background: left
+// running, it would call the next test's agents and count against it.
+afterEach(() => settleLaunched());
+
 /** An approved ticket in review with green CI, and one ticket waiting on it. */
 async function seedApproved(autoMerge: boolean) {
   const repo = repository();

@@ -50,7 +50,8 @@ import { normalizeScope } from "@/lib/domain/scope";
 import { handOffToReviewer, releaseWaiting, restack, restackOnto, ticketBelow } from "@/lib/coder/stack";
 import { sweepInterval } from "@/lib/usage/governor";
 import { addNote, noteTexts } from "@/lib/coder/notes";
-import { agentFor, cliAgentFor, runTargetFor } from "@/lib/agents/presets";
+import { agentFor, cliAgentFor, runTargetFor, withColumnPreset } from "@/lib/agents/presets";
+import { stationFor } from "@/lib/factory/stage";
 import { recordLintFailures } from "@/lib/coder/recurring-lint";
 import { cliPrompt, showcaseSummaries, startCliAnswer, startJobRun } from "@/lib/runner/runner";
 
@@ -283,6 +284,22 @@ async function react(
   // reports about the same head are not a reason to start another.
   if (ticket.runnerJob) return await leaveMergeSlot(projectId, ticket.id);
 
+  // Approved, on a board whose factory has a QA building: QA tests this head
+  // before anything merges, and red CI on it is QA's to send back.
+  const qa = reviewedSha === headSha ? await qaOwed(projectId, ticket, pull, client) : null;
+  if (qa) {
+    await leaveMergeSlot(projectId, ticket.id);
+    if (!startReview || parkedOnReview(ticket, headSha)) return;
+    await repo.updateTicket(ticket.id, { qaHead: headSha });
+    await withColumnPreset(
+      "in_review",
+      qa.presetId,
+      () => reviewTicket(projectId, { ...ticket, qaHead: headSha }, pull, red),
+      { brief: qa.brief, qa: true },
+    );
+    return;
+  }
+
   if (red.length === 0 && reviewedSha === headSha) {
     // Stacked on a pull request that has not merged: this one merges after
     // it, once it has been pointed at the merge target (restackOnto).
@@ -314,6 +331,26 @@ async function react(
   // parked on a review of this head is not asked for again is another review.
   if (!startReview || parkedOnReview(ticket, headSha)) return;
   await reviewTicket(projectId, ticket, pull, red);
+}
+
+/**
+ * The factory's QA building for this board, when it has yet to pass this
+ * head. Bringing the base in moves the head without changing the work, so a
+ * pass of the head it was made on still stands, as an approval does.
+ */
+async function qaOwed(
+  projectId: string,
+  ticket: TicketDetail,
+  pull: PullRequestDetail,
+  client: Client,
+): Promise<{ presetId: string; brief: string | null } | null> {
+  const qa = await stationFor(projectId, "qa");
+  if (!qa || ticket.qaSha === pull.headSha) return null;
+  if (ticket.qaSha && (await client.bringsInBase(ticket.qaSha, pull.headSha, pull.baseBranch))) {
+    await repository().updateTicket(ticket.id, { qaSha: pull.headSha });
+    return null;
+  }
+  return qa;
 }
 
 /**
@@ -2142,8 +2179,10 @@ export async function approve(
   verdict: { summary: string; detail: string; handoff?: string[] },
 ): Promise<void> {
   const repo = repository();
+  // The head was with QA: this is QA passing it, not a second approval.
+  const byQa = ticket.qaHead === headSha;
   await repo.updateTicket(ticket.id, {
-    reviewedSha: headSha,
+    ...(byQa ? { qaSha: headSha, qaHead: null } : { reviewedSha: headSha }),
     // The review has answered about this head; a report about it is not a
     // reason to hand the same commit back to it again.
     reviewedHead: null,
@@ -2154,7 +2193,7 @@ export async function approve(
     runId: "",
     ticketId: ticket.id,
     kind: "text",
-    text: `Approved: ${verdict.detail.trim() || verdict.summary}`.slice(0, 4_000),
+    text: `${byQa ? "QA passed" : "Approved"}: ${verdict.detail.trim() || verdict.summary}`.slice(0, 4_000),
   });
 
   // Follow-ups and "is done" wait for the merge: approved is not done.
@@ -2166,6 +2205,12 @@ export async function approve(
   const client = vcs(project.repoFullName, creds.repoToken);
   const pull = await client.pullRequest(prNumber);
   if (pull.merged || pull.state === "closed" || pull.headSha !== headSha) return;
+  // Approved, and QA has yet to test it: QA goes next, queued behind this
+  // lane, whatever CI says. The merge is decided once it has answered.
+  if (!byQa && (await qaOwed(projectId, ticket, pull, client))) {
+    launch(() => reviewPullRequest(projectId, prNumber, headSha), `QA for ${ticket.key}`);
+    return;
+  }
   const checks = await client.checksFor(headSha);
   if (await ciPending(client, checks, pull.baseBranch)) return;
   const red = failing(checks);
@@ -2217,6 +2262,8 @@ export async function recordFix(
 ): Promise<void> {
   await repository().updateTicket(ticket.id, {
     reviewedSha: sha,
+    // QA pushed it (the one test its brief allows): it vouches for it too.
+    ...(ticket.qaHead ? { qaSha: sha, qaHead: null } : {}),
     // It vouched for this one with a fix of its own, so it is no longer a
     // commit a report can hand to it as an unread review.
     reviewedHead: null,
@@ -2237,7 +2284,7 @@ export async function recordFix(
   const client = vcs(project.repoFullName, creds.repoToken);
   const pull = client.name === "mock" ? await client.pullRequest(prNumber).catch(() => null) : null;
   if (pull) {
-    await repository().updateTicket(ticket.id, { reviewedSha: pull.headSha });
+    await repository().updateTicket(ticket.id, { reviewedSha: pull.headSha, ...(ticket.qaHead ? { qaSha: pull.headSha } : {}) });
     launch(
       () => reviewPullRequest(projectId, prNumber, pull.headSha),
       `mock review for ${ticket.key}`,
@@ -2255,14 +2302,14 @@ export async function sendBack(
   ticket: TicketDetail,
   reason: string,
 ): Promise<void> {
-  await addNote(projectId, ticket.id, `Sent back by review: ${reason}`);
+  await addNote(projectId, ticket.id, `Sent back by ${ticket.qaHead ? "QA" : "review"}: ${reason}`);
   // Running from here, not from when the Coder Agent gets going: a CI
   // result arriving in between would otherwise review the same head again.
   // Back to writing code, it claims its files like any start: while another
   // ticket on the repository is writing them, it waits its turn.
   const repo = repository();
   const write = (status: "running" | "queued") =>
-    repo.updateTicket(ticket.id, { reviewedSha: null, reviewedHead: null, status });
+    repo.updateTicket(ticket.id, { reviewedSha: null, reviewedHead: null, qaHead: null, qaSha: null, status });
   const card = await repo.cardById(ticket.id);
   const { status, reason: waitReason } = card
     ? await claimOrQueue(projectId, card, write)
@@ -2295,7 +2342,7 @@ export async function waitForFiles(projectId: string, ticket: TicketDetail, file
   const card = await repo.cardById(ticket.id);
   const wanted = card && { ...card, fileScope: normalizeScope([...card.fileScope, ...requested]) };
   const write = (status: "running" | "queued") =>
-    repo.updateTicket(ticket.id, { reviewedSha: null, reviewedHead: null, status });
+    repo.updateTicket(ticket.id, { reviewedSha: null, reviewedHead: null, qaHead: null, qaSha: null, status });
   const { status, reason } = wanted
     ? await claimOrQueue(projectId, wanted, write)
     : (await write("running"), { status: "running" as const, reason: null });

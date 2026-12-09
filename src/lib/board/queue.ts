@@ -12,6 +12,8 @@ import { recheckReason } from "./recheck";
 import { boardPorts } from "./ports";
 import type { ProjectSummary } from "@/lib/db/repository";
 import { scoreOf } from "@/lib/colony/game";
+import { hasRoom, pointsOf } from "@/lib/domain/factory";
+import { atWork, workshopFor, type Workshop } from "@/lib/factory/stage";
 import { colonyAdmits, effectiveColony, isTopPriority, isUrgent, slotsInUse, slotsOf, type ColonySettings } from "@/lib/colony/reserve";
 
 /**
@@ -29,12 +31,25 @@ import { colonyAdmits, effectiveColony, isTopPriority, isUrgent, slotsInUse, slo
 export async function startQueued(projectId: string): Promise<void> {
   const project = await repository().projectById(projectId);
   if (!project) return;
-  await startQueuedOn(project.repoFullName).catch((e: unknown) => {
-    // Another instance is already starting this repository's queue; what it
-    // misses, the next run that stops or the idle sweep picks up.
-    if (e instanceof LeaseBusy) return;
-    console.error("[formic] starting queued tickets failed:", e);
-  });
+  const pass = (repoFullName: string) =>
+    startQueuedOn(repoFullName).catch((e: unknown) => {
+      // Another instance is already starting this repository's queue; what it
+      // misses, the next run that stops or the idle sweep picks up.
+      if (e instanceof LeaseBusy) return;
+      console.error("[formic] starting queued tickets failed:", e);
+    });
+  await pass(project.repoFullName);
+  // Room freed here is room in the Coders building this board shares: the
+  // other projects' tickets waiting on it are on other repositories' queues.
+  const shared = await workshopFor(project);
+  const others = await Promise.all((shared?.projectIds ?? []).map((id) => repository().projectById(id)));
+  const repos = new Set(others.flatMap((p) => (p && p.repoFullName !== project.repoFullName ? [p.repoFullName] : [])));
+  for (const repoFullName of repos) await pass(repoFullName);
+}
+
+/** Why a ticket waits on the Coders building its board shares. */
+export function workshopReason(workshop: Pick<Workshop, "used" | "building">): string {
+  return `Coders is full: ${workshop.used} of ${workshop.building.capacity} points in use across the projects that share it.`;
 }
 
 /** The lease every start on a repository's files is decided under. */
@@ -124,7 +139,12 @@ async function claimQueued(
 
   const claims: Reservation[] = await repo.reservations(repoFullName);
   const started: Array<{ projectId: string; card: BoardCard }> = [];
+  // One count per Coders building, so boards that share it in this pass share its room.
+  const workshops = new Map<string, Workshop>();
   for (const { project, projectId, cards } of boards) {
+    const found = await workshopFor(project);
+    const key = found && [...found.projectIds].sort().join();
+    const workshop = found && key ? (workshops.get(key) ?? workshops.set(key, found).get(key)!) : null;
     // Each board's colony is its own: its person's slots, at its level.
     const colony = colonyOf(project, cards);
     const epics = epicsOf(cards);
@@ -186,6 +206,11 @@ async function claimQueued(
           continue;
         }
       }
+      if (workshop && !hasRoom(workshop.building.capacity, workshop.used, pointsOf(card))) {
+        await stillWaits(card, workshopReason(workshop));
+        continue;
+      }
+      if (workshop) workshop.used += pointsOf(card);
       inUse += slotsOf(card);
       // A ticket sent back from review keeps its count of reviews: waiting
       // its turn is not a fresh start (a person's move already reset it).
@@ -270,7 +295,13 @@ export async function colonyHold(projectId: string, card: BoardCard): Promise<st
   if (!project) return null;
   const cards = await repo.boardCards(projectId);
   const answer = colonyAdmits(card, slotsInUse(cards.filter((c) => c.id !== card.id)), colonyOf(project, cards), epicsOf(cards));
-  return answer.ok ? null : answer.reason;
+  if (!answer.ok) return answer.reason;
+  const workshop = await workshopFor(project);
+  if (!workshop) return null;
+  // Its own points are not in its way when it is already at work.
+  const own = cards.some((c) => c.id === card.id && atWork(c)) ? pointsOf(card) : 0;
+  const used = workshop.used - own;
+  return hasRoom(workshop.building.capacity, used, pointsOf(card)) ? null : workshopReason({ ...workshop, used });
 }
 
 /**

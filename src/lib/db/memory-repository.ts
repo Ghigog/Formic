@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { normalizeRepo } from "@/lib/secrets/repo";
+import type { Factory } from "@/lib/domain/factory";
 import { isPrunableEventType } from "@/lib/domain/events";
 import { openStayTokens, type TokenWork } from "@/lib/kpi/tokens";
 
@@ -120,6 +121,8 @@ interface TicketExtras {
   followUps?: FollowUp[];
   reviewedSha?: string | null;
   reviewedHead?: string | null;
+  qaHead?: string | null;
+  qaSha?: string | null;
   stackedOn?: string | null;
   waitsForMerge?: string | null;
   lastCommitAt?: Date | null;
@@ -218,6 +221,8 @@ interface Store {
   users: Map<string, UserRecord>;
   /** endpoint to the subscription and the person it belongs to. */
   pushSubscriptions: Map<string, PushSubscriptionRecord & { userId: string }>;
+  /** Each person's factory map, by their id. */
+  factories: Map<string, Factory>;
   accessTokens: Map<string, AccessTokenRecord>;
   /** Board id to its PM session. */
   pmSessions: Map<string, PmSessionRecord>;
@@ -266,6 +271,7 @@ function store(): Store {
     existing.columnOverrides ??= new Map();
     existing.users ??= new Map();
     existing.pushSubscriptions ??= new Map();
+    existing.factories ??= new Map();
     existing.accessTokens ??= new Map();
     existing.pmSessions ??= new Map();
     existing.pmWakes ??= [];
@@ -343,6 +349,7 @@ function store(): Store {
     presets: new Map(),
     users: new Map(),
     pushSubscriptions: new Map(),
+    factories: new Map(),
     accessTokens: new Map(),
     pmSessions: new Map(),
     pmWakes: [],
@@ -567,6 +574,8 @@ export class MemoryRepository implements Repository {
     for (const p of s.presets.values()) if (p.ownerId === fromId) p.ownerId = intoId;
     for (const t of s.accessTokens.values()) if (t.userId === fromId) t.userId = intoId;
     for (const sub of s.pushSubscriptions.values()) if (sub.userId === fromId) sub.userId = intoId;
+    // The merged account's map goes with it; the one kept redraws from its projects.
+    s.factories.delete(fromId);
     for (const key of [...s.members]) if (key.endsWith(`:${fromId}`)) s.members.delete(key);
     for (const key of [...s.opens.keys()]) if (key.startsWith(`${fromId}:`)) s.opens.delete(key);
     s.users.delete(fromId);
@@ -750,6 +759,7 @@ export class MemoryRepository implements Repository {
     for (const preset of [...s.presets.values()]) {
       if (preset.ownerId === userId) await this.deletePreset(preset.id);
     }
+    s.factories.delete(userId);
     s.users.delete(userId);
     for (const [endpoint, sub] of s.pushSubscriptions) {
       if (sub.userId === userId) s.pushSubscriptions.delete(endpoint);
@@ -2002,6 +2012,8 @@ export class MemoryRepository implements Repository {
     if (update.followUps !== undefined) extras.followUps = update.followUps;
     if (update.reviewedSha !== undefined) extras.reviewedSha = update.reviewedSha;
     if (update.reviewedHead !== undefined) extras.reviewedHead = update.reviewedHead;
+    if (update.qaHead !== undefined) extras.qaHead = update.qaHead;
+    if (update.qaSha !== undefined) extras.qaSha = update.qaSha;
     if (update.stackedOn !== undefined) extras.stackedOn = update.stackedOn;
     if (update.waitsForMerge !== undefined) card.waitsForMerge = update.waitsForMerge;
     if (update.moveOnly !== undefined && card) card.moveOnly = update.moveOnly;
@@ -2500,6 +2512,15 @@ export class MemoryRepository implements Repository {
     } else s.columnAgents.set(`${projectId}:${column}`, presetId);
   }
 
+  async factory(ownerId: string): Promise<Factory | null> {
+    const found = store().factories.get(ownerId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async saveFactory(ownerId: string, factory: Factory): Promise<void> {
+    store().factories.set(ownerId, structuredClone(factory));
+  }
+
   async assistantAgent(projectId: string): Promise<string | null> {
     return store().columnAgents.get(`${projectId}:assistant`) ?? null;
   }
@@ -2859,6 +2880,8 @@ function toDetail(
     followUps: extras?.followUps ?? [],
     reviewedSha: extras?.reviewedSha ?? null,
     reviewedHead: extras?.reviewedHead ?? null,
+    qaHead: extras?.qaHead ?? null,
+    qaSha: extras?.qaSha ?? null,
     stackedOn: extras?.stackedOn ?? null,
     waitsForMerge: card.waitsForMerge ?? null,
     moveOnly: card.moveOnly ?? false,
