@@ -6,7 +6,7 @@ show. Facts come from three places:
 
 - **GitHub's API:** CI results, security alerts and the dependency list.
 - **The whole repository, worked out in code:** the import map, untested
-  files and accessibility pattern checks. The repository is downloaded once
+  files, and accessibility and style pattern checks. The repository is downloaded once
   as a tarball, and every file is checked before any model reads it.
 - **The CI artifacts of the base branch's latest finished run:** coverage,
   bundle size, axe scans and screenshots.
@@ -61,7 +61,7 @@ lowest star first, since those are what earn the next star.
 | SecOps | Dependencies, security alerts |
 | Performance | Dependencies, bundle size |
 | Accessibility | Pattern checks and token contrast, axe scans, screenshots |
-| Designer | Screenshots; it may also read SVGs, which the others skip as noise |
+| Designer | Style pattern checks, screenshots; it may also read SVGs, which the others skip as noise |
 | Legal | Dependencies |
 | Marketer | Screenshots |
 | Sales | Nothing extra |
@@ -88,6 +88,12 @@ What each fact holds:
 - **Pattern checks:** markup patterns such as an image with no alt, or a
   click handler on a `div` with no key handler. Also the contrast of colour
   pairs used on the same element, in every theme.
+- **Style pattern checks:** habits that Chrome's
+  [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance)
+  calls outdated, such as px font sizes, a global reduced-motion kill switch
+  or transitions on layout properties, with where. Also whether the styles
+  declare `color-scheme`, a dark theme and forced-colors handling, and how
+  often hover, press and focus are styled.
 
 All of these come from the code alone, so the Sentinel is told to confirm a
 finding in the file before reporting it.

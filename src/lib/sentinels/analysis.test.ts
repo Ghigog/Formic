@@ -8,6 +8,7 @@ import {
   importGraph,
   jsonc,
   outline,
+  stylesEvidence,
   tags,
   untestedEvidence,
 } from "./analysis";
@@ -85,6 +86,35 @@ describe("a11yEvidence", () => {
     expect(text).toContain("aria-labelledby to name it: 1 (src/app/page.tsx:6)");
     expect(text).toContain("- link with a click handler and no href: 1 (src/app/page.tsx:7)");
     expect(text).toContain("reduced-motion handling: none found");
+  });
+});
+
+describe("stylesEvidence", () => {
+  it("counts the habits the platform has moved past, with where", () => {
+    const text = stylesEvidence(
+      new Map([
+        [
+          "src/app.css",
+          [
+            ":root { color-scheme: light dark; }",
+            "h1 { font-size: 32px; line-height: 40px; text-wrap: balance; }",
+            "@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; } }",
+            ".card { transition: height 200ms; }",
+            "button:hover { scale: 1.02; }",
+          ].join("\n"),
+        ],
+        ["design/mock.css", "p { font-size: 9px; }"],
+      ]),
+    );
+    expect(text).toContain("- color-scheme declared (CSS property, meta tag or viewport export): yes");
+    expect(text).toContain("- forced-colors (Windows High Contrast) handling: none found");
+    expect(text).toContain("- text-wrap balance or pretty: 1");
+    expect(text).toContain("hover 1, press 0, keyboard focus 0");
+    expect(text).toContain("(use rem): 1 (src/app.css:2)");
+    expect(text).toContain("(use a unitless number): 1 (src/app.css:2)");
+    expect(text).toContain("more jarring: 1 (src/app.css:3)");
+    expect(text).toContain("(animate transform and opacity): 1 (src/app.css:4)");
+    expect(text).toContain("justified text, which leaves rivers of space: 0");
   });
 });
 
