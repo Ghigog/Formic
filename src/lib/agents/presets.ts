@@ -264,7 +264,7 @@ async function boardAgents(projectId: string): Promise<{ member: string | null; 
  * runs as, and whether they may run it. A member's work never runs someone
  * else's agent, and so never their key, unless the owner shares theirs.
  */
-async function slotPreset(projectId: string, slot: ColumnId | "assistant", chosen?: string) {
+async function slotPreset(projectId: string, slot: ColumnId | "assistant", chosen?: string, column?: ColumnId) {
   const repo = repository();
   const keys = await boardAgents(projectId);
   const boards = async () =>
@@ -272,8 +272,11 @@ async function slotPreset(projectId: string, slot: ColumnId | "assistant", chose
   if (!keys.member) {
     // Once the owner has saved a factory, its trails say which agent a
     // column runs and its building may bring its own brief.
-    const stage = slot === "assistant" || chosen ? null : await stageFor(projectId, slot);
-    const presetId = chosen ?? (stage ? stage.presetId : await boards());
+    const stage = chosen || !column ? null : await stageFor(projectId, column);
+    // Done always has its showcase: a map without a Summary supplied for this
+    // board leaves it on the assistant agent.
+    const fallsBack = !stage || (column === "done" && !stage.presetId);
+    const presetId = chosen ?? (fallsBack ? await boards() : stage.presetId);
     const found = presetId ? await repo.presetForRun(presetId) : null;
     return found && { ...found, brief: stage?.building?.prompt ?? null };
   }
@@ -297,7 +300,7 @@ async function resolveColumn(projectId: string, column: ColumnId): Promise<Resol
   const slot = column === "done" ? "assistant" : column;
 
   const override = columnPreset.getStore();
-  const found = await slotPreset(projectId, slot, override?.column === column ? override.presetId : undefined);
+  const found = await slotPreset(projectId, slot, override?.column === column ? override.presetId : undefined, column);
   if (found) {
     found.preset = await gateAllowance(found.preset);
     const limited = limitReason(found.preset, COLUMN_LABELS[column]);

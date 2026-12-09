@@ -122,6 +122,7 @@ describe("GET /api/factory", () => {
       "product>architect",
       "architect>coders",
       "coders>reviewer",
+      "reviewer>summary",
     ]);
   });
 });

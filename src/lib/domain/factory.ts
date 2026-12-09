@@ -41,8 +41,8 @@ interface BuildingKind {
 }
 
 /**
- * Every kind of building. The first four stand for a board column and are
- * what a new map starts with; the rest exist only in the factory.
+ * Every kind of building. Those with a column stand for it and are what a
+ * new map starts with; the rest exist only in the factory.
  */
 export const BUILDINGS = {
   product: {
@@ -97,7 +97,7 @@ export const BUILDINGS = {
   },
   summary: {
     label: "Summary",
-    column: null,
+    column: "done",
     unit: "cards",
     capacity: 1,
     ants: true,
@@ -457,7 +457,7 @@ const GRID = { left: 40, garden: 122, soil: 352, column: 220, row: 190 };
 
 /**
  * The factory a person starts with: today's board, drawn as a map. One colony
- * per project, one pile per saved agent their columns run, the four pre-fab
+ * per project, one pile per saved agent their columns run, the pre-fab
  * buildings in a line, and the trails that make each project's ants carry its
  * column's agent to that column's building.
  */

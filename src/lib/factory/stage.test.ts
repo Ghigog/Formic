@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentConfigFor, runTargetFor, savePreset } from "@/lib/agents/presets";
+import { SHOWCASE_BRIEF } from "@/lib/agents/prompts";
 import { resetAgents } from "@/lib/agents/registry";
 import { localUser } from "@/lib/auth/user";
 import { repository } from "@/lib/db";
@@ -129,14 +130,33 @@ describe("a board on a saved factory", () => {
     });
   });
 
-  it("leaves the PM's own column alone: no building does its work", async () => {
+  it("writes Done's showcase in Summary, with the building's prompt added to the showcase brief", async () => {
+    const pm = await agent("pm", "");
+    const factory = defaultFactory([{ id: PROJECT }], {
+      [PROJECT]: { done: pm.id },
+    });
+    await save(tune(factory, "summary", { prompt: "Lead with the demo link." }));
+
+    const config = await agentConfigFor(PROJECT, "done");
+    expect(config).toMatchObject({ model: "claude-pm" });
+    expect(config?.brief).toContain(SHOWCASE_BRIEF);
+    expect(config?.brief).toContain("Lead with the demo link.");
+  });
+
+  it("keeps Done on the board's assistant agent when no Summary is supplied for it", async () => {
+    const pm = await agent("pm", "");
     const worker = await agent("worker", "Keep it small.");
+    await repository().setAssistantAgent(PROJECT, pm.id);
     await save(
       defaultFactory([{ id: PROJECT }], {
         [PROJECT]: { in_progress: worker.id },
       }),
     );
-    expect(await stageFor(PROJECT, "done")).toBeNull();
+
+    expect(await agentConfigFor(PROJECT, "done")).toMatchObject({
+      model: "claude-pm",
+      brief: SHOWCASE_BRIEF,
+    });
   });
 
   it("puts the building's limit override over the column's, axis by axis", async () => {

@@ -67,7 +67,6 @@ describe("building and demolishing", () => {
       "design",
       "qa",
       "evaluation",
-      "summary",
       "gate",
       "ship",
       "playtest",
