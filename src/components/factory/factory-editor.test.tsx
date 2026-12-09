@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { FactoryEditor } from "./factory-editor";
+import { CODER_BRIEF } from "@/lib/agents/prompts";
 import {
   defaultFactory,
   factoryProgress,
@@ -237,9 +238,9 @@ describe("FactoryEditor", () => {
     const qa = panel("QA");
     // QA does run; a building that does not yet says so.
     expect(qa.queryByText(/no board work runs through it yet/)).toBeNull();
-    expect(
-      (qa.getByLabelText("Prompt") as HTMLTextAreaElement).placeholder,
-    ).toMatch(/^You are the QA Agent\./);
+    expect((qa.getByLabelText("Prompt") as HTMLTextAreaElement).value).toMatch(
+      /^You are the QA Agent\./,
+    );
     expect(qa.queryByLabelText("Minutes")).toBeNull();
     expect(
       within(qa.getByLabelText("Lay a trail to")).getByRole("option", {
@@ -320,6 +321,24 @@ describe("FactoryEditor", () => {
       key: "Escape",
     });
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("shows each building's default brief to edit, and keeps it the default when left as is", async () => {
+    render(<FactoryEditor view={view} />);
+    open("Coders");
+    const prompt = panel("Coders").getByLabelText(
+      "Prompt",
+    ) as HTMLTextAreaElement;
+    expect(prompt.value).toBe(CODER_BRIEF);
+    fireEvent.blur(prompt, { target: { value: `${CODER_BRIEF}\n` } });
+    fireEvent.change(panel("Coders").getByLabelText("Scouts"), {
+      target: { value: "2" },
+    });
+    await settle();
+    expect(last().nodes.find((n) => n.id === "coders")).toMatchObject({
+      scouts: 2,
+      prompt: null,
+    });
   });
 
   it("offers no way to take down a colony or a pile", () => {
