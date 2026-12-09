@@ -23,6 +23,8 @@ export function loadOf(
 ): Partial<Record<ColumnId, { cards: number; points: number }>> {
   const load: Partial<Record<ColumnId, { cards: number; points: number }>> = {};
   for (const card of cards) {
+    // Done holds what landed, not work in hand.
+    if (columnOf(card) === "done") continue;
     // A ticket waiting its turn is in the column but not in the building.
     if (card.status === "queued") continue;
     const at = (load[columnOf(card)] ??= { cards: 0, points: 0 });
@@ -63,7 +65,14 @@ export async function factoryFor(user: UserRecord) {
       projects,
       Object.fromEntries(
         await Promise.all(
-          own.map(async (p) => [p.id, await repo.columnAgents(p.id)] as const),
+          // Done runs on the board's assistant agent, so Summary starts with it.
+          own.map(async (p) => {
+            const [columns, done] = await Promise.all([
+              repo.columnAgents(p.id),
+              repo.assistantAgent(p.id),
+            ]);
+            return [p.id, { ...(done ? { done } : {}), ...columns }] as const;
+          }),
         ),
       ),
     );

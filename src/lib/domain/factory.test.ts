@@ -26,6 +26,7 @@ const two = defaultFactory([{ id: "p1" }, { id: "p2" }], {
     todo: "opus",
     in_progress: "haiku",
     in_review: "haiku",
+    done: "haiku",
   },
   p2: { backlog: "opus", in_progress: "opus" },
 });
@@ -45,19 +46,21 @@ describe("the factory unlocks", () => {
 });
 
 describe("the default factory", () => {
-  it("is today's board: the four buildings in column order, joined in a line", () => {
+  it("is today's board: a building per column in column order, joined in a line", () => {
     const buildings = two.nodes.filter((n) => n.kind === "building");
     expect(buildings.map((b) => b.type)).toEqual([
       "product",
       "architect",
       "coders",
       "reviewer",
+      "summary",
     ]);
     expect(buildings.map((b) => BUILDINGS[b.type].column)).toEqual([
       "backlog",
       "todo",
       "in_progress",
       "in_review",
+      "done",
     ]);
     const pass = two.trails.filter(
       (t) => trailKind(node(two, t.from), node(two, t.to)) === "pass",
@@ -66,6 +69,7 @@ describe("the default factory", () => {
       "product>architect",
       "architect>coders",
       "coders>reviewer",
+      "reviewer>summary",
     ]);
   });
 
@@ -100,7 +104,7 @@ describe("the default factory", () => {
     const bare = defaultFactory([{ id: "p1" }], {});
     expect(problems(bare)).toEqual([]);
     expect(bare.nodes.filter((n) => n.kind === "pile")).toEqual([]);
-    expect(defaultFactory([], {}).nodes).toHaveLength(4);
+    expect(defaultFactory([], {}).nodes).toHaveLength(5);
   });
 
   it("puts nothing on top of anything else", () => {
@@ -194,19 +198,19 @@ describe("the buildings only the factory has", () => {
     ],
   });
 
-  it("are eight, beside the four a new map starts with", () => {
+  it("are seven, beside the five a new map starts with", () => {
     expect(STARTING_BUILDINGS).toEqual([
       "product",
       "architect",
       "coders",
       "reviewer",
+      "summary",
     ]);
     expect(BUILDING_TYPES.filter((t) => BUILDINGS[t].column === null)).toEqual([
       "stakeholder",
       "design",
       "qa",
       "evaluation",
-      "summary",
       "gate",
       "ship",
       "playtest",
@@ -279,8 +283,11 @@ describe("the stage a column's work goes through", () => {
     });
   });
 
-  it("is none for a column no building does", () => {
-    expect(stageOf(two, "p1", "done")).toBeNull();
+  it("is Summary for Done", () => {
+    expect(stageOf(two, "p1", "done")).toMatchObject({
+      building: { id: "summary" },
+      presetId: "haiku",
+    });
   });
 });
 
@@ -392,6 +399,7 @@ describe("a stored factory", () => {
       "architect",
       "coders",
       "reviewer",
+      "summary",
       "colony-p1",
       "pile-opus",
     ]);

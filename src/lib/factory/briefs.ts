@@ -46,7 +46,8 @@ export const BUILDING_NOTES: Partial<Record<BuildingType, string>> = {
   qa: "Runs the whole suite and uses the product, after the Reviewers and before it ships.",
   evaluation:
     "Patrols each Epic under way and checks its tickets still solve the PRD's problem.",
-  summary: "Writes up what landed.",
+  summary:
+    "Writes the showcase once an Epic lands: what you can now see, and how. Your prompt adds to Formic's brief.",
   gate: "Work stops here until you approve it. It runs on no model.",
   ship: "The project's own CI/CD workflow. It is code, so it has no prompt and needs no ants.",
   playtest:
