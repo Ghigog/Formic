@@ -106,6 +106,42 @@ describe("FactoryMap", () => {
     fireEvent.pointerMove(world, { clientX: 0, clientY: 0 });
     expect(world.style.transform).toBe("translate(0px, 0px)");
   });
+
+  it("slides with two fingers on a trackpad, but leaves pinch zoom alone", () => {
+    render(<FactoryMap view={view()} />);
+    const world = screen.getByTestId("factory-world");
+    Object.defineProperty(world.parentElement!, "clientWidth", { value: 400 });
+    Object.defineProperty(world.parentElement!, "clientHeight", { value: 300 });
+    fireEvent.wheel(world, { deltaX: 30, deltaY: 20 });
+    expect(world.style.transform).toBe("translate(-30px, -20px)");
+    fireEvent.wheel(world, { deltaX: 30, deltaY: 20, ctrlKey: true });
+    expect(world.style.transform).toBe("translate(-30px, -20px)");
+    fireEvent.wheel(world, { deltaX: -900, deltaY: -900 });
+    expect(world.style.transform).toBe("translate(0px, 0px)");
+  });
+
+  it("slides while D or S is held, but not while typing", async () => {
+    render(
+      <>
+        <input aria-label="note" />
+        <FactoryMap view={view()} />
+      </>,
+    );
+    const world = screen.getByTestId("factory-world");
+    Object.defineProperty(world.parentElement!, "clientWidth", { value: 400 });
+    Object.defineProperty(world.parentElement!, "clientHeight", { value: 300 });
+    fireEvent.keyDown(screen.getByLabelText("note"), { key: "d" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(world.style.transform).toBe("translate(0px, 0px)");
+    fireEvent.keyDown(window, { key: "d" });
+    fireEvent.keyDown(window, { key: "S" });
+    await new Promise((r) => setTimeout(r, 50));
+    fireEvent.keyUp(window, { key: "d" });
+    fireEvent.keyUp(window, { key: "S" });
+    const [x, y] = world.style.transform.match(/-?[\d.]+/g)!.map(Number);
+    expect(x).toBeLessThan(0);
+    expect(y).toBeLessThan(0);
+  });
 });
 
 describe("FactoryPage", () => {

@@ -2,6 +2,8 @@
 
 import {
   createElement,
+  useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -78,6 +80,7 @@ function Art({ kind }: { kind: ArtKind }) {
  * the trails between them, with each project's ants walking its trails.
  * Dragging the ground moves the map. Given `onChange` it can be rearranged:
  * drag a plate to move it, drag its white dot onto another to lay a trail.
+ * Given `onBuildAt`, a double click or double tap on the soil offers to build there.
  */
 export function FactoryMap({
   view,
@@ -85,12 +88,18 @@ export function FactoryMap({
   onChange,
   selected,
   onSelect,
+  onBuildAt,
 }: {
   view: FactoryView;
   factory?: Factory;
   onChange?: (next: Factory) => void;
   selected?: string | null;
   onSelect?: (id: string | null) => void;
+  /** `at` is on the map; `screen` is within the visible area. */
+  onBuildAt?: (
+    at: { x: number; y: number },
+    screen: { x: number; y: number },
+  ) => void;
 }) {
   const { projects, agents, load } = view;
   const drag = useRef<{
@@ -125,9 +134,80 @@ export function FactoryMap({
     y: number;
     px: number;
     py: number;
-    vw: number;
-    vh: number;
+    still: boolean;
   } | null>(null);
+  // Our own double tap: touch browsers do not reliably send dblclick.
+  const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const viewport = useRef<HTMLElement>(null);
+  /** Never past the map's edges. */
+  const fit = useCallback(
+    (x: number, y: number) => {
+      const v = viewport.current!;
+      return {
+        x: Math.min(0, Math.max(v.clientWidth - size.width, x)),
+        y: Math.min(0, Math.max(v.clientHeight - size.height, y)),
+      };
+    },
+    [size.width, size.height],
+  );
+
+  // Two fingers on a trackpad (or a mouse wheel) slide the map. Pinch zoom (ctrl) stays the browser's.
+  useEffect(() => {
+    const v = viewport.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      e.preventDefault();
+      setPan((p) => fit(p.x - e.deltaX, p.y - e.deltaY));
+    };
+    v.addEventListener("wheel", onWheel, { passive: false });
+    return () => v.removeEventListener("wheel", onWheel);
+  }, [fit]);
+
+  // WASD slides the map while held, unless someone is typing.
+  useEffect(() => {
+    const STEP = { w: [0, 1], a: [1, 0], s: [0, -1], d: [-1, 0] } as const;
+    const held = new Set<keyof typeof STEP>();
+    let frame = 0;
+    let last = 0;
+    const tick = (t: number) => {
+      const dt = last ? Math.min(t - last, 50) : 16;
+      last = t;
+      let dx = 0;
+      let dy = 0;
+      for (const k of held) {
+        dx += STEP[k][0];
+        dy += STEP[k][1];
+      }
+      const px = dt * 0.8; // pixels per millisecond
+      setPan((p) => fit(p.x + dx * px, p.y + dy * px));
+      frame = held.size ? requestAnimationFrame(tick) : 0;
+    };
+    const typing = (t: EventTarget | null) =>
+      t instanceof HTMLElement &&
+      (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (!(k in STEP)) return;
+      if (e.type === "keyup") return void held.delete(k as keyof typeof STEP);
+      if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      e.preventDefault();
+      held.add(k as keyof typeof STEP);
+      if (!frame) {
+        last = 0;
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    const stop = () => held.clear();
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", stop);
+      cancelAnimationFrame(frame);
+    };
+  }, [fit]);
 
   const colourOf = (projectId: string) =>
     PROJECT_COLOURS[
@@ -138,14 +218,12 @@ export function FactoryMap({
     ]!;
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
-    const viewport = e.currentTarget.parentElement!;
     grab.current = {
       x: e.clientX,
       y: e.clientY,
       px: pan.x,
       py: pan.y,
-      vw: viewport.clientWidth,
-      vh: viewport.clientHeight,
+      still: true,
     };
   };
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -158,14 +236,28 @@ export function FactoryMap({
     }
     const g = grab.current;
     if (!g) return;
-    // Never past the map's edges.
-    setPan({
-      x: Math.min(0, Math.max(g.vw - size.width, g.px + e.clientX - g.x)),
-      y: Math.min(0, Math.max(g.vh - size.height, g.py + e.clientY - g.y)),
-    });
+    if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 6) g.still = false;
+    setPan(fit(g.px + e.clientX - g.x, g.py + e.clientY - g.y));
   };
   const onUp = (e: PointerEvent<HTMLDivElement>) => {
+    const tapped =
+      grab.current?.still &&
+      !(e.target as Element).closest?.("[data-node]") &&
+      point(e).y >= GROUND;
     grab.current = null;
+    if (tapped && onBuildAt) {
+      const prev = lastTap.current;
+      const now = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      const double =
+        prev &&
+        now.t - prev.t < 400 &&
+        Math.hypot(now.x - prev.x, now.y - prev.y) < 24;
+      lastTap.current = double ? null : now;
+      if (double) {
+        const r = viewport.current!.getBoundingClientRect();
+        onBuildAt(point(e), { x: e.clientX - r.left, y: e.clientY - r.top });
+      }
+    }
     if (link && onChange) {
       const onto = (e.target as Element)
         .closest?.("[data-node]")
@@ -227,7 +319,7 @@ export function FactoryMap({
   const blades = Math.ceil(size.width / 6);
 
   return (
-    <main className="relative min-h-0 flex-1 overflow-hidden">
+    <main ref={viewport} className="relative min-h-0 flex-1 overflow-hidden">
       <div
         ref={world}
         data-testid="factory-world"
@@ -286,7 +378,8 @@ export function FactoryMap({
               return (
                 <path
                   data-linking
-                  d={`M${from.x + PLATE.w / 2} ${from.y + PLATE.h / 2} L${link.x} ${link.y}`}
+                  // From the white dot on the plate's right edge.
+                  d={`M${from.x + PLATE.w} ${from.y + PLATE.h / 2} L${link.x} ${link.y}`}
                   stroke="#FFFFFF"
                   strokeWidth={2}
                 />
@@ -414,9 +507,9 @@ export function FactoryMap({
         })}
       </div>
       <p className="pointer-events-none absolute bottom-2.5 left-3 factory-hint rounded-md px-2 py-1 text-[11px] leading-4">
-        {onChange
-          ? "Drag the ground to move around, a plate to move it, its white dot to lay a trail."
-          : "Drag the ground to move around."}
+        Drag, scroll or use WASD to move around.
+        {onChange && " Drag a plate to move it, its white dot to lay a trail."}
+        {onBuildAt && " Double tap the soil to build."}
       </p>
     </main>
   );

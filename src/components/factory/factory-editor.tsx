@@ -73,6 +73,13 @@ export function FactoryEditor({ view }: { view: FactoryView }) {
 
   const node = factory.nodes.find((n) => n.id === selected) ?? null;
   const toBuild = buildable(factory);
+  /** Where the soil was double tapped, while its build menu is open. */
+  const [site, setSite] = useState<{
+    at: { x: number; y: number };
+    screen: { x: number; y: number };
+  } | null>(null);
+  const firstChoice = useRef<HTMLButtonElement>(null);
+  useEffect(() => firstChoice.current?.focus(), [site]);
 
   return (
     <div className="relative flex min-h-0 flex-1">
@@ -82,31 +89,42 @@ export function FactoryEditor({ view }: { view: FactoryView }) {
         onChange={change}
         selected={selected}
         onSelect={setSelected}
+        onBuildAt={
+          toBuild.length ? (at, screen) => setSite({ at, screen }) : undefined
+        }
       />
-      <div className="absolute top-3 left-3 flex items-center gap-2">
-        {toBuild.length > 0 && (
-          <label className="flex items-center gap-2">
-            <span className="sr-only">Build</span>
-            <select
-              className={`${field} w-auto font-semibold`}
-              value=""
-              onChange={(e) => {
-                const type = e.target.value as Building["type"];
-                change(build(factory, type));
-                setSelected(type);
+      {site && (
+        <div
+          role="menu"
+          aria-label="Build here"
+          tabIndex={-1}
+          className="border-line bg-card text-ink absolute z-10 flex flex-col rounded-lg border p-1 shadow-lg"
+          style={{ left: site.screen.x, top: site.screen.y }}
+          onKeyDown={(e) => e.key === "Escape" && setSite(null)}
+          // Closes when focus leaves it, so a click anywhere else dismisses it.
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setSite(null);
+          }}
+        >
+          {toBuild.map((t, i) => (
+            <button
+              key={t}
+              ref={i === 0 ? firstChoice : undefined}
+              type="button"
+              role="menuitem"
+              className="hover:bg-line/40 focus:bg-line/40 rounded-md px-3 py-1.5 text-left text-[13px] font-semibold outline-none max-md:py-2.5"
+              onClick={() => {
+                change(build(factory, t, site.at));
+                setSelected(t);
+                setSite(null);
               }}
             >
-              <option value="" disabled>
-                Build…
-              </option>
-              {toBuild.map((t) => (
-                <option key={t} value={t}>
-                  {BUILDINGS[t].label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+              {BUILDINGS[t].label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
         <p
           role="status"
           className="factory-hint rounded-md px-2 py-1 text-[11px] leading-4 empty:hidden"

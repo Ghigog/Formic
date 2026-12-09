@@ -879,7 +879,7 @@ describe("a busy board whose factory has a QA building", () => {
     await repo.setAutoMerge(PROJECT, true);
     for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
     const worker = await savePreset({ name: "worker", provider: "anthropic", model: "m", prompt: "" });
-    let map = build(defaultFactory([{ id: PROJECT }], { [PROJECT]: { in_progress: worker.id, in_review: worker.id } }), "qa");
+    let map = build(defaultFactory([{ id: PROJECT }], { [PROJECT]: { in_progress: worker.id, in_review: worker.id } }), "qa", { x: 900, y: 500 });
     if (options.qa) map = connect(map, `pile-${worker.id}`, "qa", "to-qa");
     await repo.saveFactory((await localUser()).id, map);
 
