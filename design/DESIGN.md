@@ -213,7 +213,8 @@ PM chat          pmBadgePop 200ms (unread badge on the PM's button, once, when t
 Timeline         tlStripe, tlPing 1.8s
 Requests         reqFade, reqPop, reqSlideDown
 Sentinels        sentinelScan, sentinelBob, sentinelLine, sentinelFade, auditSweep
-Factory          factoryWalk 3s+ (an ant along its trail, 36px a second), factorySway 1.8-3s (grass)
+Factory          factoryWalk 3s+ (an ant along its trail, 36px a second), factorySway 1.8-3s (grass),
+                 factorySlideUp 320ms (the factory rising over the board)
 ```
 
 One-shot transitions run 150-460ms, `ease-out`. Loops are the ones that run `infinite`: clayPulse,

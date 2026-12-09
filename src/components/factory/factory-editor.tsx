@@ -3,17 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BUILDINGS,
+  BUILDING_TYPES,
   MAX_CAPACITY,
   MAX_SCOUTS,
   connect,
   trailKind,
   type Building,
+  type BuildingType,
   type Factory,
   type FactoryNode,
 } from "@/lib/domain/factory";
 import {
   build,
-  buildable,
+  freshBuildingId,
   carriers,
   cut,
   demolish,
@@ -72,14 +74,24 @@ export function FactoryEditor({ view }: { view: FactoryView }) {
         : (view.agents.find((a) => a.id === n.presetId)?.name ?? "Agent");
 
   const node = factory.nodes.find((n) => n.id === selected) ?? null;
-  const toBuild = buildable(factory);
   /** Where the soil was double tapped, while its build menu is open. */
   const [site, setSite] = useState<{
     at: { x: number; y: number };
     screen: { x: number; y: number };
   } | null>(null);
-  const firstChoice = useRef<HTMLButtonElement>(null);
-  useEffect(() => firstChoice.current?.focus(), [site]);
+  const [filter, setFilter] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => search.current?.focus(), [site]);
+  const choices = BUILDING_TYPES.filter((t) =>
+    BUILDINGS[t].label.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  const raise = (type: BuildingType) => {
+    const id = freshBuildingId(factory, type);
+    change(build(factory, type, site!.at));
+    setSelected(id);
+    setSite(null);
+    setFilter("");
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1">
@@ -89,39 +101,50 @@ export function FactoryEditor({ view }: { view: FactoryView }) {
         onChange={change}
         selected={selected}
         onSelect={setSelected}
-        onBuildAt={
-          toBuild.length ? (at, screen) => setSite({ at, screen }) : undefined
-        }
+        onBuildAt={(at, screen) => setSite({ at, screen })}
       />
       {site && (
         <div
           role="menu"
           aria-label="Build here"
           tabIndex={-1}
-          className="border-line bg-card text-ink absolute z-10 flex flex-col rounded-lg border p-1 shadow-lg"
+          className="border-line bg-card text-ink absolute z-10 flex w-52 flex-col rounded-lg border p-1 shadow-lg"
           style={{ left: site.screen.x, top: site.screen.y }}
-          onKeyDown={(e) => e.key === "Escape" && setSite(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setSite(null);
+          }}
           // Closes when focus leaves it, so a click anywhere else dismisses it.
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setSite(null);
           }}
         >
-          {toBuild.map((t, i) => (
+          <input
+            ref={search}
+            aria-label="Find a building"
+            placeholder="Type to filter…"
+            className="border-line mb-1 h-8 rounded-md border px-2 text-[13px] outline-none"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && choices[0]) raise(choices[0]);
+            }}
+          />
+          {choices.map((t, i) => (
             <button
               key={t}
-              ref={i === 0 ? firstChoice : undefined}
               type="button"
               role="menuitem"
-              className="hover:bg-line/40 focus:bg-line/40 rounded-md px-3 py-1.5 text-left text-[13px] font-semibold outline-none max-md:py-2.5"
-              onClick={() => {
-                change(build(factory, t, site.at));
-                setSelected(t);
-                setSite(null);
-              }}
+              className={`hover:bg-line/40 focus:bg-line/40 rounded-md px-3 py-1.5 text-left text-[13px] font-semibold outline-none max-md:py-2.5 ${i === 0 && filter ? "bg-line/40" : ""}`}
+              onClick={() => raise(t)}
             >
               {BUILDINGS[t].label}
             </button>
           ))}
+          {choices.length === 0 && (
+            <p className="text-muted px-3 py-1.5 text-[13px]">
+              No such building.
+            </p>
+          )}
         </div>
       )}
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">

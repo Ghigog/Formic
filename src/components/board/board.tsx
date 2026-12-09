@@ -22,6 +22,7 @@ import {
 import { loadColumnViews, saveColumnViews } from "./view-setting";
 import { adjacentColumn, ownsGesture, slideTowards, swipeDirection, type SwipeDirection } from "./swipe";
 import { BoardHeader } from "./header";
+import { FactorySheet } from "@/components/factory/factory-sheet";
 import { CardEnvContext, LEAVE_MS, type CardEnv, type ExtrasMap } from "./card";
 import { useColony } from "@/components/colony/colony";
 import { cardEl, colonyEl } from "@/components/colony/fx";
@@ -124,6 +125,8 @@ export function Board({
   noSandboxKey = false,
   autoMerge = false,
 }: BoardProps) {
+  /** Whether the factory covers the board; the account menu flips it. */
+  const [factoryOpen, setFactoryOpen] = useState(false);
   /** The ticket or Epic last dropped on the archive zone, which does the archiving. */
   const [dropped, setDropped] = useState<{ id: string; kind: "ticket" | "epic" } | null>(null);
   /** The dropped ticket as it last looked, for the crumble once it is archived. */
@@ -791,7 +794,9 @@ export function Board({
         repoFullName={repoFullName}
         account={account}
         assistant={assistant}
+        factory={{ open: factoryOpen, onToggle: () => setFactoryOpen((v) => !v) }}
       />
+      {factoryOpen && <FactorySheet />}
 
 
       {/* Where the board is below 768px: one column shows, a swipe changes it. */}

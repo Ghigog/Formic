@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FactoryMap } from "./factory-map";
 import { PROJECT_COLOURS } from "@/lib/factory/colours";
-import { FactoryPage } from "./factory-page";
+import { FactoryBody, FactorySheet } from "./factory-sheet";
 import { defaultFactory, factoryProgress } from "@/lib/domain/factory";
 import type { FactoryView } from "@/lib/factory/view";
 
@@ -144,27 +144,42 @@ describe("FactoryMap", () => {
   });
 });
 
-describe("FactoryPage", () => {
-  const account = {
-    login: "me",
-    name: "Me",
-    avatarUrl: null,
-    signedIn: false,
-    email: null,
-    github: null,
-    gitlab: null,
-  } as never;
+describe("FactorySheet", () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("shows the map once three projects are at level 30", () => {
-    render(<FactoryPage account={account} view={view()} />);
+  it("spins while the factory loads, then slides it in", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((r) => (answer = r))),
+    );
+    render(<FactorySheet />);
+    expect(
+      screen.getByRole("status", { name: "Opening the factory" }),
+    ).toBeInTheDocument();
+    answer(Response.json(view()));
+    const sheet = await screen.findByRole("region", { name: "Factory" });
+    expect(sheet).toHaveClass("factory-sheet");
     expect(screen.getByTestId("factory-world")).toBeInTheDocument();
   });
 
+  it("says why when it could not load", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 500 })),
+    );
+    render(<FactorySheet />);
+    expect(
+      await screen.findByText(/Couldn't open the factory/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("FactoryBody", () => {
   it("says how far there is to go while it is locked, and draws no map", () => {
     const locked = projects.map((p, i) => ({ ...p, level: i === 0 ? 30 : 12 }));
     render(
-      <FactoryPage
-        account={account}
+      <FactoryBody
         view={view({
           projects: locked,
           progress: factoryProgress(locked.map((p) => p.level)),
@@ -178,8 +193,5 @@ describe("FactoryPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Blog · Lv 12")).toBeInTheDocument();
     expect(screen.queryByTestId("factory-world")).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "Back to the boards" }),
-    ).toHaveAttribute("href", "/");
   });
 });

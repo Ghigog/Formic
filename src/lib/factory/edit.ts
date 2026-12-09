@@ -40,27 +40,28 @@ export function move(
   };
 }
 
-/** The kinds of building not yet standing: there is one of each. */
-export function buildable(factory: Factory): BuildingType[] {
-  const have = new Set(
-    factory.nodes.map((n) => (n.kind === "building" ? n.type : null)),
-  );
-  return (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => !have.has(t));
+/** A building's id: its kind, numbered from the second of that kind on. */
+export function freshBuildingId(factory: Factory, type: BuildingType): string {
+  const ids = new Set(factory.nodes.map((n) => n.id));
+  let n = 1;
+  let id: string = type;
+  while (ids.has(id)) id = `${type}-${++n}`;
+  return id;
 }
 
-/** Raises a building with its usual settings, centred where the ground was tapped. */
+/** Raises a building with its usual settings, centred where the ground was tapped. Any kind, as many as wanted. */
 export function build(
   factory: Factory,
   type: BuildingType,
   at: { x: number; y: number },
 ): Factory {
-  if (!buildable(factory).includes(type)) return factory;
+  const id = freshBuildingId(factory, type);
   const raised: Factory = {
     ...factory,
     nodes: [
       ...factory.nodes,
       {
-        id: type,
+        id,
         kind: "building",
         type,
         capacity: BUILDINGS[type].capacity,
@@ -73,7 +74,7 @@ export function build(
       },
     ],
   };
-  return move(raised, type, at.x - PLATE.w / 2, at.y - PLATE.h / 2);
+  return move(raised, id, at.x - PLATE.w / 2, at.y - PLATE.h / 2);
 }
 
 /** Takes a building down, and every trail that touched it. Colonies and piles are not ours to remove. */

@@ -28,8 +28,14 @@ export interface Account {
 export const SUPPORT_EMAIL = "support@formic.dev";
 export const BUG_REPORT_URL = "https://github.com/Ghigog/Formic/issues/new?labels=bug";
 
-/** Who is signed in, with the way to Settings and out. */
-export function AccountMenu({ account }: { account: Account }) {
+/** Who is signed in, with the way to Settings and out, and, on the board, to the factory and back. */
+export function AccountMenu({
+  account,
+  factory,
+}: {
+  account: Account;
+  factory?: { open: boolean; onToggle: () => void };
+}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -90,9 +96,19 @@ export function AccountMenu({ account }: { account: Account }) {
           <a role="menuitem" href="/settings" className={item}>
             Settings
           </a>
-          <a role="menuitem" href="/factory" className={item}>
-            Factory
-          </a>
+          {factory && (
+            <button
+              role="menuitem"
+              type="button"
+              className={item}
+              onClick={() => {
+                setOpen(false);
+                factory.onToggle();
+              }}
+            >
+              {factory.open ? "Board" : "Factory"}
+            </button>
+          )}
           {/* On the board the tour starts here; anywhere else the link goes to the board, where it plays. */}
           <Link
             role="menuitem"

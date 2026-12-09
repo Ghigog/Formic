@@ -283,6 +283,28 @@ describe("the stage a column's work goes through", () => {
     });
   });
 
+  it("of two buildings for a column, is the one the project has a trail to", () => {
+    const coders = two.nodes.find((n) => n.id === "coders")!;
+    const second = {
+      nodes: [...two.nodes, { ...coders, id: "coders-2" }],
+      // p2's agent now goes to the second Coders instead.
+      trails: two.trails.map((t) =>
+        t.to === "coders" && t.from === "pile-opus"
+          ? { ...t, to: "coders-2" }
+          : t,
+      ),
+    };
+    expect(problems(second)).toEqual([]);
+    expect(stageOf(second, "p1", "in_progress")).toMatchObject({
+      building: { id: "coders" },
+      presetId: "haiku",
+    });
+    expect(stageOf(second, "p2", "in_progress")).toMatchObject({
+      building: { id: "coders-2" },
+      presetId: "opus",
+    });
+  });
+
   it("is Summary for Done", () => {
     expect(stageOf(two, "p1", "done")).toMatchObject({
       building: { id: "summary" },
