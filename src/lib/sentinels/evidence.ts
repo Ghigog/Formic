@@ -12,7 +12,7 @@ import type { BranchRun, CheckLog, CheckSummary, SecurityFacts, SecurityList } f
 
 /**
  * What a role can be given. `ci`, `deps` and `security` come from GitHub's
- * API; `imports`, `untested` and `a11y` are worked out from the code itself
+ * API; `imports`, `untested`, `a11y` and `styles` are worked out from the code itself
  * (see ./analysis); `coverage`, `bundle`, `axe` and `screens` come from the
  * base branch's CI artifacts, when the project's CI uploads them.
  */
@@ -23,6 +23,7 @@ export type EvidenceKind =
   | "imports"
   | "untested"
   | "a11y"
+  | "styles"
   | "coverage"
   | "bundle"
   | "axe"

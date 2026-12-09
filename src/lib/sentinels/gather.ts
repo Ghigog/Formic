@@ -1,5 +1,5 @@
 import type { Snapshot, VcsClient } from "@/lib/vcs/types";
-import { a11yEvidence, aliasesFrom, importEvidence, importGraph, untestedEvidence } from "./analysis";
+import { a11yEvidence, aliasesFrom, importEvidence, importGraph, stylesEvidence, untestedEvidence } from "./analysis";
 import {
   ARTIFACT_NAMES,
   artifactFileWanted,
@@ -34,7 +34,7 @@ export interface GatherInput {
 }
 
 const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"];
-const FROM_CODE: EvidenceKind[] = ["imports", "untested", "a11y"];
+const FROM_CODE: EvidenceKind[] = ["imports", "untested", "a11y", "styles"];
 const FROM_ARTIFACTS: EvidenceKind[] = ["coverage", "bundle", "axe", "screens"];
 
 /** Images per audit, and bytes in all: enough to see a page, not to fill the prompt. */
@@ -66,6 +66,7 @@ export async function gatherEvidence({ client, branch, files, kinds = [], snapsh
         if (!texts) return `${label(kind)}: ${noSnapshot}`;
         if (kind === "imports") return importEvidence(texts, graph!);
         if (kind === "untested") return untestedEvidence(files, texts, graph!);
+        if (kind === "styles") return stylesEvidence(texts);
         return a11yEvidence(texts);
       }
       const a = await artifacts;
@@ -100,6 +101,7 @@ function label(kind: EvidenceKind): string {
     imports: "Import map",
     untested: "Untested code",
     a11y: "Accessibility pattern checks",
+    styles: "Style pattern checks",
     coverage: "Coverage",
     bundle: "Bundle size",
     axe: "Accessibility scans",

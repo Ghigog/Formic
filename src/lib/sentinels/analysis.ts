@@ -367,6 +367,53 @@ export function a11yEvidence(texts: Texts): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Styles                                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Style habits that Chrome's Modern Web Guidance (github.com/GoogleChrome/
+ * modern-web-guidance) counts as outdated, found by pattern across every stylesheet.
+ */
+const STYLE_RULES: Array<{ say: string; re: RegExp }> = [
+  { say: "font sizes in px, which ignore the reader's font-size setting (use rem)", re: /font-size:\s*[\d.]+px|\btext-\[[\d.]+px\]/g },
+  { say: "line heights with a unit, which stop scaling with the text (use a unitless number)", re: /line-height:\s*[\d.]+(?:px|r?em)\b|\bleading-\[[\d.]+(?:px|r?em)\]/g },
+  { say: "font sizes in vw with no clamp(), which run too small or too large", re: /font-size:\s*[\d.]+vw|\btext-\[[\d.]+vw\]/g },
+  { say: "global reduced-motion kill switch (0.01ms durations), which makes some motion more jarring", re: /(?:animation|transition)-duration:\s*0?\.0+1m?s/g },
+  { say: "transitions on layout properties, which leave the compositor (animate transform and opacity)", re: /transition(?:-property)?:[^;}]*\b(?:top|left|right|bottom|width|height|margin|padding)\b/g },
+  { say: "transition: all, which animates whatever changes", re: /transition:\s*all\b|\btransition-all\b/g },
+  { say: "text-wrap on every element, which costs layout time", re: /\*\s*\{[^}]*text-wrap:/g },
+  { say: "justified text, which leaves rivers of space", re: /text-align:\s*justify|\btext-justify\b/g },
+];
+
+/** The design system's craft as code shows it: themes, type, motion and states. */
+export function stylesEvidence(texts: Texts): string {
+  const shipped = (p: string) => !TEST.test(p) && !/(^|\/)(design|docs?|examples?|stories|\.storybook)\//.test(p);
+  const files = [...texts].filter(([p]) => /\.(css|scss|sass|less|tsx|jsx|html|vue|svelte)$/.test(p) && shipped(p));
+  if (files.length === 0) return "No stylesheets or markup files to check.";
+  const all = files.map(([, t]) => t).join("\n");
+  const found = (re: RegExp) => re.test(all);
+  const count = (re: RegExp) => (all.match(re) ?? []).length;
+
+  const out = [`Style pattern checks over ${files.length} files. Heuristic: confirm each in the file before reporting it.`];
+  out.push(
+    `- color-scheme declared (CSS property, meta tag or viewport export): ${found(/color-scheme:|name=["']color-scheme["']|colorScheme\s*:/) ? "yes" : "no, so native controls and scrollbars stay light"}`,
+    `- dark theme (prefers-color-scheme, light-dark() or a dark selector): ${found(/prefers-color-scheme|light-dark\(|\.dark\b|\[data-theme=["']?dark|dark:/) ? "present" : "none found"}`,
+    `- forced-colors (Windows High Contrast) handling: ${found(/forced-colors|forced-color-adjust/) ? "present" : "none found"}`,
+    `- text-wrap balance or pretty: ${count(/text-wrap:\s*(?:balance|pretty)|\btext-(?:balance|pretty)\b/g)}`,
+    `- interaction states styled: hover ${count(/:hover\b|\bhover:/g)}, press ${count(/:active\b|\bactive:/g)}, keyboard focus ${count(/:focus-visible\b|\bfocus-visible:/g)}`,
+    `- reduced-motion handling: ${found(/prefers-reduced-motion|motion-reduce|motion-safe/) ? "present" : "none found"}; entry animations with @starting-style: ${count(/@starting-style|\bstarting:/g)}; view transitions: ${count(/view-transition|startViewTransition|<ViewTransition/g)}`,
+  );
+  for (const r of STYLE_RULES) {
+    const where: string[] = [];
+    for (const [path, text] of files) {
+      for (const m of text.matchAll(r.re)) where.push(`${path}:${text.slice(0, m.index).split("\n").length}`);
+    }
+    out.push(`- ${r.say}: ${where.length}${where.length ? ` (${where.slice(0, 8).join(", ")}${where.length > 8 ? ", …" : ""})` : ""}`);
+  }
+  return cap(out.join("\n"));
+}
+
+/* ------------------------------------------------------------------ */
 /* Contrast                                                           */
 /* ------------------------------------------------------------------ */
 
