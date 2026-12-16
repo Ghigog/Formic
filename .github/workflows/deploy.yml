@@ -59,7 +59,7 @@ jobs:
       # Server: build here (it has too little memory to build), ship the
       # result, and let the server migrate and switch to it. deploy.sh rolls
       # back if the new release never reports its commit on /api/health.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.DEPLOY_HOST != ''
         with:
           node-version: 22
