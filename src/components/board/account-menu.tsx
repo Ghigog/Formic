@@ -10,6 +10,8 @@ export interface Account {
   avatarUrl: string | null;
   /** False in local mode, where there is no sign-in and so no sign-out. */
   signedIn: boolean;
+  /** Whether this deployment has the factory (FORMIC_FACTORY). */
+  factory?: boolean;
   /** The address they sign in with, when they signed up by email. */
   email?: string | null;
   /**

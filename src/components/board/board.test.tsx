@@ -864,3 +864,21 @@ describe("Board, redrawing", () => {
     expect(renders.menus).toBe(2);
   });
 });
+
+describe("Factory in the account menu", () => {
+  const account = { login: "ada", name: "Ada", avatarUrl: null, signedIn: true };
+  const openMenu = () => userEvent.click(screen.getAllByRole("button", { name: "Account: Ada" })[0]!);
+
+  it("is there only when the deployment has the factory", async () => {
+    renderBoard([], { account: { ...account, factory: true } });
+    await openMenu();
+    expect(screen.getByRole("menuitem", { name: "Factory" })).toBeTruthy();
+  });
+
+  it("is gone when it does not", async () => {
+    renderBoard([], { account: { ...account, factory: false } });
+    await openMenu();
+    expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Factory" })).toBeNull();
+  });
+});

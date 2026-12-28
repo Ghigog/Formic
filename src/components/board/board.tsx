@@ -794,7 +794,7 @@ export function Board({
         repoFullName={repoFullName}
         account={account}
         assistant={assistant}
-        factory={{ open: factoryOpen, onToggle: () => setFactoryOpen((v) => !v) }}
+        factory={account?.factory ? { open: factoryOpen, onToggle: () => setFactoryOpen((v) => !v) } : undefined}
       />
       {factoryOpen && <FactorySheet />}
 

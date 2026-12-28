@@ -97,6 +97,7 @@ beforeEach(() => {
   resetVcs();
   resetPullRequestSweep();
   setCheckoutFactory(null);
+  vi.stubEnv("FORMIC_FACTORY", "on");
   vcs = new MockVcsClient(REPO);
   setVcs(vcs);
 });
@@ -905,6 +906,32 @@ describe("two busy boards sharing the Coders building of one factory", () => {
     await startQueued(PROJECT);
     expect((await repo.cardById(a!.id))!.status).toBe("running");
     expect((await repo.cardById(b!.id))!.status).toBe("running");
+    coder.release();
+  });
+});
+
+describe("a busy board when the factory is turned off", () => {
+  it("starts the ticket that waited on the Coders building, asking the person nothing", async () => {
+    const coder = new GatedCoder();
+    setAgents({ product: new MockProductAgent(), architect: new MockArchitectAgent(), coder, reviewer: new ApprovingReviewer(), showcase: new MockShowcaseAgent() });
+    const repo = repository();
+    for (const c of await repo.boardCards(PROJECT)) if (c.status === "running") await repo.updateTicket(c.id, { status: "review" });
+    const worker = await savePreset({ name: "worker", provider: "anthropic", model: "m", prompt: "x" });
+    const map = defaultFactory([{ id: PROJECT }], { [PROJECT]: { in_progress: worker.id } });
+    await repo.saveFactory((await localUser()).id, tune(map, "coders", { capacity: 5 }));
+    const epic = await repo.createEpic({ projectId: PROJECT, title: "E", rawRequest: "r", position: 50 });
+    const [a, b] = await repo.createTickets(
+      [5, 5].map((storyPoints, i) => ({ epicId: epic.id, key: `OFF-${i + 1}`, title: "t", description: "d", acceptanceCriteria: ["c"], fileScope: [`src/lib/off${i}`], size: "M" as const, storyPoints, position: i + 1, dependsOnKeys: [] })),
+    );
+    for (const t of [a!, b!]) await repo.updateTicket(t.id, { status: "queued" });
+    await startQueued(PROJECT);
+    expect((await repo.cardById(a!.id))!.status).toBe("running");
+    expect(await repo.cardById(b!.id)).toMatchObject({ status: "queued", blockedReason: expect.stringContaining("Coders is full") });
+
+    vi.stubEnv("FORMIC_FACTORY", "");
+    await startQueued(PROJECT);
+    expect(await repo.cardById(b!.id)).toMatchObject({ status: "running", blockedReason: null });
+    expect((await repo.boardCards(PROJECT)).filter((c) => c.status === "blocked" || c.needsHuman)).toEqual([]);
     coder.release();
   });
 });

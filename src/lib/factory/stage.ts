@@ -13,17 +13,19 @@ import {
   type Factory,
 } from "@/lib/domain/factory";
 import { BUILDING_BRIEFS } from "./briefs";
+import { factoryEnabled } from "./enabled";
 import type { ColumnId } from "@/lib/domain/status";
 import { authMode } from "@/lib/auth/session";
 import { localUser } from "@/lib/auth/user";
 
 /**
  * The map a board's work follows: its owner's, once they have saved one.
- * Until then there is none, and the board's own columns decide.
+ * Until then, or with the factory off, there is none and the board's own columns decide.
  */
 export async function factoryOf(
   project: ProjectSummary,
 ): Promise<Factory | null> {
+  if (!factoryEnabled()) return null;
   const repo = repository();
   // In local mode every board is the one person's, owned or not.
   const ownerId =

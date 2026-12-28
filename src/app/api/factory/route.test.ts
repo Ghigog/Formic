@@ -73,7 +73,20 @@ async function seed(level: number) {
 beforeEach(() => {
   globalThis.__formicMemoryStore = undefined;
   levels.clear();
+  vi.stubEnv("FORMIC_FACTORY", "on");
   vi.restoreAllMocks();
+});
+
+describe("with the factory off", () => {
+  it("answers neither a read nor a save, and keeps the saved map", async () => {
+    const { repo, user } = await seed(30);
+    const { factory } = (await (await GET()).json()) as View;
+    await repo.saveFactory(user.id, factory);
+    vi.stubEnv("FORMIC_FACTORY", "");
+    expect((await GET()).status).toBe(404);
+    expect((await put({ nodes: [], trails: [] })).status).toBe(404);
+    expect(await repo.factory(user.id)).toEqual(factory);
+  });
 });
 
 describe("GET /api/factory", () => {
