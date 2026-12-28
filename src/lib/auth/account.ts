@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Account } from "@/components/board/account-menu";
 import type { UserRecord } from "@/lib/db/repository";
+import { factoryEnabled } from "@/lib/factory/enabled";
 import { authMode, githubSignIn } from "./session";
 import { isGithubLinked } from "./github";
 import { gitlabConfig, isGitlabLinked } from "./gitlab";
@@ -15,6 +16,7 @@ export function accountFor(user: UserRecord): Account {
     name: user.name,
     avatarUrl: user.avatarUrl,
     signedIn: accounts,
+    factory: factoryEnabled(),
     email: user.email,
     github: accounts
       ? { connected, canConnect: githubSignIn(), canDisconnect: connected && !!user.email }

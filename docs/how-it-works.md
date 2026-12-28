@@ -128,6 +128,9 @@ In local mode, a column with no agent runs Claude on the server's
 
 ### The factory
 
+Off unless `FORMIC_FACTORY=on` is in the environment. While off, the menu item
+is gone and saved maps are kept but ignored: each board runs on its own columns.
+
 Factory in the account menu slides the map up over the board (Board in the
 same menu goes back); it opens once three of your projects reach Lv 30. It
 draws your boards as one map: a colony per project, a pile per saved agent,

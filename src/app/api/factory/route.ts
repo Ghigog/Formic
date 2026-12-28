@@ -2,13 +2,17 @@ import { NextRequest } from "next/server";
 import { repository } from "@/lib/db";
 import { currentUser } from "@/lib/auth/user";
 import { factorySchema, problems, reconcile } from "@/lib/domain/factory";
+import { factoryEnabled } from "@/lib/factory/enabled";
 import { factoryFor } from "@/lib/factory/view";
 import { startQueued } from "@/lib/board/queue";
 
 export const dynamic = "force-dynamic";
 
+const off = () => Response.json({ error: "Not found." }, { status: 404 });
+
 /** The person's factory, and how far they are from unlocking it. */
 export async function GET() {
+  if (!factoryEnabled()) return off();
   const user = await currentUser();
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
   return Response.json(await factoryFor(user));
@@ -16,6 +20,7 @@ export async function GET() {
 
 /** Saves the whole map. Refused until the factory is unlocked. */
 export async function PUT(request: NextRequest) {
+  if (!factoryEnabled()) return off();
   const user = await currentUser();
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
   const parsed = factorySchema.safeParse(

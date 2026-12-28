@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.stubEnv("AGENT_PROVIDER", "mock");
   vi.stubEnv("ANTHROPIC_API_KEY", "");
   vi.stubEnv("FORMIC_SECRET", "test");
+  vi.stubEnv("FORMIC_FACTORY", "on");
   resetEnvCache();
 });
 afterEach(() => {
@@ -38,6 +39,20 @@ const agent = (name: string, prompt: string) =>
   });
 const save = async (factory: Factory) =>
   repository().saveFactory((await localUser()).id, factory);
+
+describe("a saved factory on a deployment with the factory off", () => {
+  it("is ignored: the column's own agent and brief run", async () => {
+    const worker = await agent("worker", "Keep it small.");
+    const other = await agent("other", "Be thorough.");
+    await repository().setColumnAgent(PROJECT, "in_progress", worker.id);
+    const map = defaultFactory([{ id: PROJECT }], { [PROJECT]: { in_progress: other.id } });
+    await save(tune(map, "coders", { prompt: "Write the test first." }));
+    vi.stubEnv("FORMIC_FACTORY", "");
+
+    expect(await stageFor(PROJECT, "in_progress")).toBeNull();
+    expect(await agentConfigFor(PROJECT, "in_progress")).toMatchObject({ model: "claude-worker", brief: "Keep it small." });
+  });
+});
 
 describe("a board with no saved factory", () => {
   it("runs the agent its own column names, on that agent's brief and the column's limits", async () => {
